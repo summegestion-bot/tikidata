@@ -290,12 +290,43 @@ def precalentar():
                 pass
 
 
+LIGAS_CHICAS = {"CDF", "CDR", "CIT", "DFB", "FAC", "FEDA", "PRC", "PRD", "ELC", "MLS", "LMX", "URU", "CHI", "COL", "PAR",
+                "PER", "ECU", "BOL", "VEN", "SAU", "AMI", "UECL"}
+
+
+def _conocido(nombre):
+    tn = normalizar(nombre)
+    return any(all(" " + w + " " in tn for w in c.split() if w not in ("de", "del", "y", "la")) for c in _CLAVES_KIT) or codigo_pais(nombre) in SELECCIONES_TOP
+
+
+def importancia(p):
+    return (10 if p.get("vivo") else 0) + _conocido(p["local"]["nombre"]) * 3 + _conocido(p["visitante"]["nombre"]) * 3
+
+
+def al_dia(ps, cod, fecha):
+    """Si alguien abrió un partido, su detalle está más nuevo que la lista: se usa ese resultado y estado
+    (así la portada no queda atrasada, por ejemplo diciendo 90+' cuando ya terminó)."""
+    g = _memoria.get("hlhoy" + cod + fecha)
+    t_lista = g[0] if g else 0
+    for p in ps:
+        det = _memoria.get("hl/matches/" + p["id"][1:] + "{}")
+        if det and det[0] > t_lista:
+            m0 = det[1][0] if isinstance(det[1], list) and det[1] else det[1]
+            if isinstance(m0, dict):
+                try:
+                    n = partido_hl(m0, cod)
+                    p.update({k: n[k] for k in ("estado", "vivo", "terminado", "minuto", "gl", "gv")})
+                except Exception:
+                    pass
+    return ps
+
+
 def datos_hoy(fecha):
     grupos_hl = []
     if HL_KEY:
         def uno(cod):
             try:
-                return cod, sorted(hl_hoy(cod, fecha), key=lambda p: p["hora"])
+                return cod, sorted(al_dia(hl_hoy(cod, fecha), cod, fecha), key=lambda p: p["hora"])
             except Exception:
                 viejo = _memoria.get("hlhoy" + cod + fecha)  # si falla, se muestra lo último que había
                 return cod, sorted(viejo[1], key=lambda p: p["hora"]) if viejo else []
@@ -304,7 +335,13 @@ def datos_hoy(fecha):
             resultados = list(ex.map(uno, [c for c in HL_LIGAS if c not in _hl_no_encontradas]))
         for cod, ps in resultados:
             if ps:
-                grupos_hl.append({"liga": cod, "nombre": HL_LIGAS[cod][0], "region": HL_LIGAS[cod][1],
+                mas = 0
+                if cod in LIGAS_CHICAS and len(ps) > 5:
+                    # liga o copa chica: en la portada solo los 5 partidos más importantes, el resto en "ver más"
+                    elegidos = sorted(ps, key=lambda p: (-importancia(p), p["hora"]))[:5]
+                    mas = len(ps) - 5
+                    ps = [p for p in ps if p in elegidos]
+                grupos_hl.append({"liga": cod, "nombre": HL_LIGAS[cod][0], "region": HL_LIGAS[cod][1], "mas": mas,
                                   "emblema": ps[0]["ligaEmblema"], "partidos": [{k: v for k, v in p.items() if k != "_inicio"} for p in ps]})
     res = datos_hoy_fd(fecha)
     res["grupos"] = sorted(grupos_hl + res["grupos"], key=lambda g: ORDEN_LIGAS.index(g["liga"]) if g["liga"] in ORDEN_LIGAS else 99)
@@ -1032,6 +1069,72 @@ def partido_hl(m, cod):
     }
 
 
+# Amistosos: solo selecciones mayores masculinas (nada de Sub 17/20/23, femeninos, olímpicos ni clubes)
+_JUVENIL = re.compile(r"(?i)\b(u-?\s?\d{2}|sub-?\s?\d{2}|under\s?\d{2}|olympic|ol[ií]mpic[ao]|women|woman|femenin[ao]|ladies|w)\b|\(w\)")
+_CLUB = re.compile(r"(?i)\b(fc|sc|cf|ac|afc|cd|ca|club|united|city|real|atl[eé]tico|sporting|deportivo|athletic|rovers|wanderers|reserves?|ii|b|juniors|plate|inter|racing|independiente|universidad)\b|\d")
+
+
+def es_seleccion_mayor(nombre):
+    n = (nombre or "").strip()
+    if not n or _JUVENIL.search(n):
+        return False
+    if n in PAISES_ES or n in PAISES_ES.values() or normalizar(n).strip() in SELECCIONES:
+        return True
+    return not _CLUB.search(n)
+
+
+def solo_mayores(partidos, cod):
+    """En todas las ligas se sacan los partidos de juveniles (Sub 17, Sub 20, etc.) y femeninos.
+    En los amistosos, además, solo selecciones mayores y que juegue al menos una selección importante."""
+    juv = lambda n: bool(_JUVENIL.search(n or ""))
+    partidos = [p for p in partidos if not juv(p["local"]["nombre"]) and not juv(p["visitante"]["nombre"])]
+    if cod != "AMI":
+        return partidos
+    return [p for p in partidos if es_seleccion_mayor(p["local"]["nombre"]) and es_seleccion_mayor(p["visitante"]["nombre"])
+            and (codigo_pais(p["local"]["nombre"]) in SELECCIONES_TOP or codigo_pais(p["visitante"]["nombre"]) in SELECCIONES_TOP)]
+
+
+# Selecciones "que importan" (para no llenar la portada con amistosos que no mira nadie)
+SELECCIONES_TOP = {"AR", "BR", "UY", "CO", "CL", "PY", "EC", "PE", "BO", "VE", "MX", "US", "CA", "CR", "PA", "JM", "HN",
+                   "ES", "GB-ENG", "FR", "DE", "IT", "PT", "NL", "BE", "HR", "CH", "DK", "AT", "PL", "CZ", "RS", "NO", "SE", "TR",
+                   "UA", "GB-SCT", "GB-WLS", "HU", "GR", "RO", "SK", "SI", "IE", "JP", "KR", "AU", "IR", "SA", "QA",
+                   "MA", "SN", "EG", "NG", "CI", "DZ", "TN", "CM", "GH", "ZA"}
+CODIGOS_EXTRA = {"faroe islands": "FO", "bosnia herzegovina": "BA", "iraq": "IQ", "jordan": "JO", "syria": "SY", "lebanon": "LB",
+                 "united arab emirates": "AE", "oman": "OM", "bahrain": "BH", "kuwait": "KW", "malaysia": "MY", "singapore": "SG",
+                 "vietnam": "VN", "thailand": "TH", "indonesia": "ID", "philippines": "PH", "uzbekistan": "UZ", "kazakhstan": "KZ",
+                 "kyrgyzstan": "KG", "tajikistan": "TJ", "turkmenistan": "TM", "north korea": "KP", "korea dpr": "KP",
+                 "chinese taipei": "TW", "hong kong": "HK", "lithuania": "LT", "latvia": "LV", "estonia": "EE", "belarus": "BY",
+                 "moldova": "MD", "azerbaijan": "AZ", "cyprus": "CY", "malta": "MT", "andorra": "AD", "san marino": "SM",
+                 "gibraltar": "GI", "liechtenstein": "LI", "kenya": "KE", "ethiopia": "ET", "sudan": "SD", "libya": "LY",
+                 "benin": "BJ", "rwanda": "RW", "burkina faso": "BF", "zambia": "ZM", "mozambique": "MZ", "equatorial guinea": "GQ",
+                 "curacao": "CW", "suriname": "SR", "trinidad and tobago": "TT", "nicaragua": "NI", "new caledonia": "NC", "fiji": "FJ",
+                 "papua new guinea": "PG", "solomon islands": "SB", "belize": "BZ", "bermuda": "BM", "grenada": "GD",
+                 "saint kitts and nevis": "KN", "saint lucia": "LC", "martinique": "MQ", "guadeloupe": "GP", "french guiana": "GF",
+                 "uganda": "UG", "tanzania": "TZ", "togo": "TG", "mauritania": "MR", "madagascar": "MG", "botswana": "BW",
+                 "namibia": "NA", "zimbabwe": "ZW", "malawi": "MW", "niger": "NE", "gambia": "GM", "sierra leone": "SL",
+                 "liberia": "LR", "burundi": "BI", "comoros": "KM", "yemen": "YE", "palestine": "PS", "northern ireland": "GB-NIR",
+                 "puerto rico": "PR", "bahamas": "BS", "barbados": "BB", "guyana": "GY", "aruba": "AW", "afghanistan": "AF",
+                 "india": "IN", "nepal": "NP", "bangladesh": "BD", "pakistan": "PK", "sri lanka": "LK", "mongolia": "MN",
+                 "cambodia": "KH", "laos": "LA", "myanmar": "MM", "macau": "MO", "new zealand": "NZ", "tahiti": "PF",
+                 "south sudan": "SS", "eswatini": "SZ", "lesotho": "LS", "guinea bissau": "GW", "congo": "CG", "central african republic": "CF",
+                 "chad": "TD", "somalia": "SO", "djibouti": "DJ", "eritrea": "ER", "seychelles": "SC", "mauritius": "MU", "sao tome and principe": "ST"}
+
+
+def codigo_pais(nombre):
+    """Código del país si el nombre es una selección (en inglés o en castellano); si no, vacío."""
+    n = (nombre or "").strip()
+    if not n:
+        return ""
+    en = {v: k for k, v in PAISES_ES.items()}.get(n, n)  # si viene en castellano, se pasa al inglés
+    k = normalizar(en).strip().replace(" & ", " and ")
+    return BANDERAS.get(k) or CODIGOS_EXTRA.get(k) or CODIGOS_EXTRA.get(k.replace(" and ", " ")) or ""
+
+
+def bandera_url(nombre):
+    c = codigo_pais(nombre)
+    return f"https://flagcdn.com/w160/{c.lower()}.png" if c else ""
+
+
 def hl_temporada(cod):
     """Fixture completo de la temporada (unas pocas páginas, una vez por día)."""
     id_liga, temporada = hl_liga(cod)
@@ -1044,7 +1147,7 @@ def hl_temporada(cod):
         offset += 100
         if len(pagina) < 100 or (total is not None and offset >= total):
             break
-    return [partido_hl(m, cod) for m in lista]
+    return solo_mayores([partido_hl(m, cod) for m in lista], cod)
 
 
 # --- Uso inteligente de los pedidos durante los partidos ---
@@ -1218,7 +1321,7 @@ def hl_hoy(cod, fecha):
             return refrescar_prioritarios(lista)  # fuera de horario: pausa. Dentro: solo Boca/River si toca
     id_liga, temporada = hl_liga(cod)
     d = hl("/matches", {"leagueId": id_liga, "season": temporada, "date": fecha, "timezone": "America/Argentina/Buenos_Aires"}, ttl=0)
-    lista = [p for p in (partido_hl(m, cod) for m in _lista(d)) if p["fecha"] == fecha]
+    lista = solo_mayores([p for p in (partido_hl(m, cod) for m in _lista(d)) if p["fecha"] == fecha], cod)
     for p in lista:
         p["act"] = int(ahora)  # para que el celular adelante el minuto solo hasta la próxima consulta
     _memoria[clave] = (ahora, lista)
@@ -1283,6 +1386,14 @@ PAISES_ES = {"Spain": "España", "England": "Inglaterra", "Germany": "Alemania",
              "Jordan": "Jordania", "Lebanon": "Líbano", "United Arab Emirates": "Emiratos Árabes Unidos", "Philippines": "Filipinas",
              "Indonesia": "Indonesia", "Thailand": "Tailandia", "Curacao": "Curazao", "Curaçao": "Curazao", "Suriname": "Surinam",
              "Trinidad and Tobago": "Trinidad y Tobago", "Guatemala": "Guatemala", "El Salvador": "El Salvador", "Nicaragua": "Nicaragua",
+             "Faroe Islands": "Islas Feroe", "Bosnia & Herzegovina": "Bosnia y Herzegovina", "Cape Verde Islands": "Cabo Verde",
+             "Equatorial Guinea": "Guinea Ecuatorial", "Kenya": "Kenia", "Ethiopia": "Etiopía", "Sudan": "Sudán", "Libya": "Libia", "Benin": "Benín",
+             "Rwanda": "Ruanda", "Oman": "Omán", "Bahrain": "Baréin", "Malaysia": "Malasia", "Singapore": "Singapur", "North Korea": "Corea del Norte",
+             "Korea DPR": "Corea del Norte", "Chinese Taipei": "China Taipéi", "New Caledonia": "Nueva Caledonia", "Fiji": "Fiyi",
+             "Papua New Guinea": "Papúa Nueva Guinea", "Solomon Islands": "Islas Salomón", "Belize": "Belice", "Bermuda": "Bermudas",
+             "Grenada": "Granada", "Saint Kitts and Nevis": "San Cristóbal y Nieves", "Saint Lucia": "Santa Lucía", "Martinique": "Martinica",
+             "Guadeloupe": "Guadalupe", "French Guiana": "Guayana Francesa", "Vietnam": "Vietnam", "Kyrgyzstan": "Kirguistán",
+             "Tajikistan": "Tayikistán", "Turkmenistan": "Turkmenistán", "Mozambique": "Mozambique", "Zambia": "Zambia", "Burkina Faso": "Burkina Faso",
              "Europe": "Europa", "South America": "Sudamérica", "World": "Mundo", "Africa": "África", "Asia": "Asia",
              "London": "Londres", "Munich": "Múnich", "Turin": "Turín", "Milan": "Milán", "Rome": "Roma", "Lisbon": "Lisboa", "Seville": "Sevilla",
              "Naples": "Nápoles", "Florence": "Florencia", "Genoa": "Génova", "Marseille": "Marsella", "Cologne": "Colonia", "Athens": "Atenas",
@@ -1295,14 +1406,35 @@ def pais_es(texto):
     return _PAISES_RE.sub(lambda m: PAISES_ES[m.group(1)], texto) if isinstance(texto, str) and texto else texto
 
 
+def nombre_es(texto):
+    """Nombres de selecciones ("Spain" -> "España") y de grupos ("League A - Group 3" -> "Liga A - Grupo 3").
+    Solo se traduce si el nombre es exactamente un país, así no se tocan los clubes."""
+    if not isinstance(texto, str) or not texto:
+        return texto
+    t = texto.strip()
+    if t in PAISES_ES:
+        return PAISES_ES[t]
+    t = re.sub(r"\bLeague ([A-D])\b", r"Liga \1", t)
+    t = re.sub(r"\bGroup\b", "Grupo", t)
+    t = re.sub(r"\bRegular Season\b", "Fase regular", t)
+    return t
+
+
 def en_castellano(obj, clave=None):
-    """Recorre los datos antes de mandarlos y pasa al castellano los países y ciudades que vienen en inglés."""
+    """Recorre los datos antes de mandarlos y pasa al castellano los países, ciudades y selecciones que vienen en inglés."""
     if isinstance(obj, dict):
+        if isinstance(obj.get("nombre"), str) and "escudo" in obj and not _CLUB.search(obj["nombre"]):
+            b = bandera_url(obj["nombre"])
+            if b:
+                obj = dict(obj, escudo=b)  # las selecciones van con su bandera, no con el escudo de la federación
         return {k: en_castellano(v, k) for k, v in obj.items()}
     if isinstance(obj, list):
         return [en_castellano(v, clave) for v in obj]
-    if clave in _CLAVES_PAIS and isinstance(obj, str):
-        return pais_es(obj)
+    if isinstance(obj, str):
+        if clave in _CLAVES_PAIS:
+            return pais_es(obj)
+        if clave in ("nombre", "rival", "jugador_equipo", "equipo_nombre"):
+            return nombre_es(obj)
     return obj
 
 
@@ -1438,8 +1570,31 @@ def _crudo_fd(id_num):
     return None
 
 
+def _min_base(m):
+    try:
+        return int(re.match(r"\s*(\d+)", str(m)).group(1))
+    except Exception:
+        return 0
+
+
+def separar_penales(eventos, id_local):
+    """La definición por penales no son goles del partido: se sacan de la lista y se cuentan aparte.
+    Se reconoce como la tanda final de 4 o más penales seguidos, después del minuto 90."""
+    es_pen = lambda e: e["tipo"] in ("Penalty", "Missed Penalty", "Penalty Missed", "Penalty Saved") and _min_base(e["minuto"]) >= 90
+    i = len(eventos)
+    while i > 0 and (es_pen(eventos[i - 1]) or not re.search(r"goal|penalty", eventos[i - 1]["tipo"], re.I) and _min_base(eventos[i - 1]["minuto"]) >= 120):
+        i -= 1
+    tanda = [e for e in eventos[i:] if es_pen(e)]
+    if len(tanda) < 4 or len({e["equipo"] for e in tanda}) < 2:
+        return eventos, None
+    pl = sum(1 for e in tanda if e["tipo"] == "Penalty" and e["equipo"] == id_local)
+    pv = sum(1 for e in tanda if e["tipo"] == "Penalty" and e["equipo"] != id_local)
+    return eventos[:i] + [e for e in eventos[i:] if not es_pen(e)], [pl, pv]
+
+
 def resumen_goles(id_txt):
     """Quién hizo los goles y cuántas rojas tuvo cada equipo, para mostrarlo en la lista de partidos."""
+    inv = False
     if id_txt.startswith("h"):
         d = datos_partido_hl(id_txt[1:], ligero=True)
         loc = d["local"]["id"]
@@ -1456,7 +1611,10 @@ def resumen_goles(id_txt):
     for e in d.get("eventos", []):
         if re.search(r"red card|second yellow|yellow.?red", e.get("tipo") or "", re.I):
             rojas["L" if e["equipo"] == loc else "V"] += 1
-    return {"g": goles, "rL": rojas["L"], "rV": rojas["V"]}
+    pen = d.get("penales")
+    if pen and not id_txt.startswith("h") and inv:
+        pen = [pen[1], pen[0]]
+    return {"g": goles, "rL": rojas["L"], "rV": rojas["V"], "pen": pen}
 
 
 def datos_resumen_goles(ids):
@@ -1555,6 +1713,10 @@ def datos_partido_hl(id_num, ligero=False):
                         "sale": "" if _desconocido(e.get("substituted")) else (e.get("substituted") or ""),
                         "jugadorId": e.get("playerId") or (e.get("player") or {}).get("id") if isinstance(e.get("player"), dict) else e.get("playerId"),
                         "equipo": f"h{(e.get('team') or {}).get('id')}"})
+    for e in eventos:
+        if re.search(r"subst", e["tipo"], re.I) and e["sale"]:
+            e["jugador"], e["sale"] = e["sale"], e["jugador"]  # el que entra / el que sale
+    eventos, res["penales"] = separar_penales(eventos, res["local"]["id"])
     res["eventos"] = eventos
     res["goles"] = [{"minuto": e["minuto"], "jugador": e["jugador"], "asistencia": e["asistencia"], "equipo": e["equipo"],
                      "tipo": "OWN" if e["tipo"] == "Own Goal" else "PENALTY" if e["tipo"] == "Penalty" else ""}
@@ -2636,7 +2798,7 @@ CAMISETAS.update({
     "estudiantes caseros": K("rayas", BL, NE, m=NE), "mitre": K("rayas", AM, NE, m=AM), "racing de cordoba": K("rayas", CE, BL, m=CE),
     "racing cordoba": K("rayas", CE, BL, m=CE), "san telmo": K("rayas", CE, BL, m=CE), "atletico rafaela": K("rayas", CE, BL, m=CE),
     "gimnasia de jujuy": K("rayas", CE, BL, m=CE), "gimnasia jujuy": K("rayas", CE, BL, m=CE), "gimnasia y tiro": K("rayas", BL, CE, m=BL),
-    "tristan suarez": K("rayas", AZ, AM, m=AZ), "alvarado": K("rayas", AZ, BL, m=AZ), "deportivo madryn": K("rayas", NE, AM, m=NE),
+    "tristan suarez": K("rayas", NA, BL, m=BL), "alvarado": K("rayas", AZ, BL, m=AZ), "deportivo madryn": K("rayas", NE, AM, m=NE),
     "guillermo brown": K("rayas", RO, BL, m=RO), "villa dalmine": K("rayas", VIO, BL, m=VIO), "deportivo maipu": K("rayas", RO, BL, m=RO),
     "agropecuario": K("liso", VE, AM), "ciudad de bolivar": K("liso", AZ, BL), "san miguel": K("rayas", VE, BL, m=VE),
     "deportivo moron": K("liso", BL, RO), "los andes": K("franja", RO, BL), "almagro": K("rayas3", AZ, BL, c3=NE, m=NE),
@@ -3286,13 +3448,19 @@ main { padding:14px 10px; display:flex; flex-direction:column; gap:14px; }
 .fila { display:grid; grid-template-columns:50px minmax(0,1fr); align-items:stretch; border-top:1px solid var(--linea); }
 .fila .st { display:flex; align-items:center; justify-content:center; border-right:1px solid var(--linea); padding:0 2px; }
 .fila-c { display:flex; flex-direction:column; min-width:0; }
-.fila-top { display:grid; grid-template-columns:minmax(0,1fr) 62px minmax(0,1fr); align-items:center; gap:6px; padding:11px 8px; }
+.fila-top { display:grid; grid-template-columns:minmax(0,1fr) minmax(62px,auto) minmax(0,1fr); align-items:center; gap:6px; padding:11px 8px; }
 .fila-goles { display:grid; grid-template-columns:1fr 1fr; border-top:1px solid var(--linea); }
 .fila-goles:empty { display:none; }
-.fila-goles .fg { display:flex; flex-direction:column; align-items:flex-start; font-size:11.5px; color:#AEBBD0; line-height:1.35; min-width:0; }
-.fila-goles .fg > span { display:block; width:100%; padding:5px 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.fila-goles .fg > span + span { border-top:1px solid var(--linea); }
-.fila-goles .fg.izq > span { text-align:right; }
+.fila-goles .fg { display:flex; flex-wrap:wrap; align-content:flex-start; column-gap:7px; row-gap:1px; padding:4px 8px; font-size:10px; color:#AEBBD0; line-height:1.4; min-width:0; }
+.fila-goles .fg > span { white-space:nowrap; }
+.fila-goles .fg.izq { justify-content:flex-end; text-align:right; }
+.marc .pen { font-size:10px; font-weight:700; color:var(--suave); margin:0 4px; position:relative; top:-1px; }
+.marc .pen-t { display:block; font-size:7.5px; font-weight:800; letter-spacing:.08em; color:var(--suave); line-height:1; margin-bottom:2px; }
+.marc .pen-r { display:block; padding:0 4px; }
+.marcador .pen { font-size:18px; color:var(--suave); vertical-align:middle; margin:0 6px; }
+.marcador .pen-t { font-size:11px; font-weight:800; letter-spacing:.1em; color:var(--suave); text-align:center; }
+.ver-mas { display:block; padding:10px 12px; text-align:center; font-size:12.5px; font-weight:700; color:var(--azul); border-top:1px solid var(--linea); }
+
 .fila-goles .fg + .fg { border-left:1px solid var(--linea); }
 .fila-goles em { font-style:normal; color:#3DD68C; font-weight:700; }
 .fg-roja { display:inline-flex; gap:2px; align-items:center; } .fg-roja i { display:block; width:7px; height:10px; border-radius:1.5px; background:#FF3B3B; }
@@ -3305,6 +3473,7 @@ main { padding:14px 10px; display:flex; flex-direction:column; gap:14px; }
 .esc { width:22px; height:22px; flex:none; object-fit:contain; }
 .esc.ph { border-radius:11px; background:#1B2E4F; color:#C7D2E0; font-size:7px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; }
 .marc { white-space:nowrap; text-align:center; font-weight:800; font-size:15px; font-variant-numeric:tabular-nums; padding:5px 0; border-radius:8px; color:var(--suave); font-size:12px; }
+.marc.jug, .marc.vivo { display:block; padding:5px 2px; border-top:0; }
 .marc.jug { background:var(--sup); color:var(--texto); font-size:15px; }
 .marc.vivo { background:rgba(255,107,115,.14); color:#FF8A90; font-size:15px; }
 .seccion { display:flex; justify-content:space-between; align-items:baseline; padding:4px 4px 0; }
@@ -3453,7 +3622,9 @@ nav.abajo .on { color:var(--azul); }
 .mm2-extra { font-size:11.5px; color:#8E9AAE; margin-top:1px; }
 .mm2-in, .mm2-out { font-size:10px; font-weight:900; } .mm2-in { color:#22C55E; } .mm2-out { color:#EF4444; }
 .item.proximo { opacity:.6; cursor:default; }
-.tarjeta.proxima { opacity:.7; } .tarjeta.proxima .cab { gap:10px; } .tag-prox { margin-left:auto; font-style:normal; font-size:10px; font-weight:800; letter-spacing:.3px; color:#C9CFD8; background:#1B2E4F; border-radius:20px; padding:3px 8px; }
+.tarjeta.proxima { opacity:.7; } .tarjeta.proxima .cab { gap:10px; } .btn-ig { display:inline-flex; align-items:center; gap:8px; margin:6px 0 4px; padding:10px 16px; border-radius:24px; background:linear-gradient(90deg,#F58529,#DD2A7B 50%,#8134AF); color:#fff !important; font-weight:700; font-size:14px; text-decoration:none; }
+.btn-ig b { font-weight:900; }
+.tag-prox { margin-left:auto; font-style:normal; font-size:10px; font-weight:800; letter-spacing:.3px; color:#C9CFD8; background:#1B2E4F; border-radius:20px; padding:3px 8px; }
 .mm2-res { font-size:10.5px; font-weight:800; color:#C7D2E0; border:1px solid #3A4A66; border-radius:4px; padding:0 5px; letter-spacing:0; font-variant-numeric:tabular-nums; }
 .mm2-sep { position:relative; z-index:1; text-align:center; margin:6px 0; }
 .mm2-sep span { display:inline-block; font-size:10px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; color:#8E9AAE; background:var(--tarj); padding:4px 12px; }
@@ -3615,6 +3786,17 @@ select { width:100%; min-height:44px; border-radius:10px; border:1px solid var(-
 .creditos .nombre span { color:var(--azul); }
 .creditos p { margin:0; font-size:12px; color:var(--suave); line-height:1.6; }
 .creditos b { color:var(--plata); font-weight:700; }
+@media (min-width:1100px) {
+  /* versión compu: el menú de ligas queda siempre abierto a la izquierda */
+  .cortina, .cortina.abierta { display:block !important; position:fixed; top:0; bottom:0; left:0; right:auto; width:300px; z-index:6; }
+  .cortina .fondo, #abrirMenu, #cerrarMenu { display:none !important; }
+  .cortina aside { width:300px; max-width:none; }
+  .app { max-width:860px; margin-left:max(320px, calc(50vw - 280px)); margin-right:auto; }
+  nav.abajo { left:300px; }
+  .fila-goles .fg { display:grid; grid-template-columns:repeat(3, max-content); justify-content:start; }
+  .fila-goles .fg.izq { justify-content:end; }
+  nav.abajo div { max-width:860px; }
+}
 </style>
 </head>
 <body>
@@ -3632,6 +3814,7 @@ select { width:100%; min-height:44px; border-radius:10px; border:1px solid var(-
   <footer class="creditos">
     <img src="/logo.png" alt="" onerror="this.remove()">
     <div class="nombre">TIKI<span>DATA</span></div>
+    <a class="btn-ig" href="https://www.instagram.com/tikidata.app/" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.2" fill="currentColor"/></svg>Seguinos en Instagram <b>@tikidata.app</b></a>
     <p>Desarrollado por <b>Teo Gunther Crespo</b></p>
     <p>© 2026 Tiki Data · Datos de football-data.org, Highlightly y TheSportsDB</p>
   </footer>
@@ -3764,16 +3947,21 @@ function filaPartido(p, mostrarLiga=false) {
     <span class="st ${p.vivo ? 'vivo' : ''}"${mostrarLiga ? '' : marcaMinuto(p)}>${st}</span>
     <span class="fila-c"><span class="fila-top">
       <span class="eq der ${pl ? 'pierde' : ''}"><span class="nom">${esc(p.local.nombre)}</span>${escudo(p.local)}</span>
-      <span class="marc ${p.vivo ? 'vivo' : jugado ? 'jug' : ''}">${jugado ? p.gl + ' - ' + p.gv : 'vs'}</span>
+      <span class="marc ${p.vivo ? 'vivo' : jugado ? 'jug' : ''}" data-marc="${p.id}">${jugado ? marcHTML(p.gl, p.gv, p.penales || (RES_GOLES[p.id] && RES_GOLES[p.id].d.pen)) : 'vs'}</span>
       <span class="eq ${pv ? 'pierde' : ''}">${escudo(p.visitante)}<span class="nom">${esc(p.visitante.nombre)}</span></span></span>
     ${jugado && (p.terminado || p.vivo) ? `<span class="fila-goles" data-goles="${p.id}"${p.vivo ? ' data-vivo="1"' : ''}>${RES_GOLES[p.id] ? htmlGolesFila(RES_GOLES[p.id].d) : ''}</span>` : ''}</span>
   </a>`;
+}
+// marcador con la definición por penales: el numerito al costado de cada club y "PENALES" arriba
+function marcHTML(gl, gv, pen) {
+  if (!pen) return gl + ' - ' + gv;
+  return `<span class="pen-t">PENALES</span><span class="pen-r"><span class="pen">${pen[0]}</span>${gl} - ${gv}<span class="pen">${pen[1]}</span></span>`;
 }
 // Goleadores y rojas debajo de cada partido de la lista (sin tener que entrar al partido)
 const RES_GOLES = {};
 function htmlGolesFila(r) {
   if (!r) return '';
-  const lado = (l) => r.g.filter(g => g[2] === l).map(g => `<span><em>${esc(g[0])}'</em> ${esc(String(g[1]).split(' ').slice(-1)[0])}${g[3] === 'PENALTY' ? ' (p)' : g[3] === 'OWN' ? ' (e.c.)' : ''}</span>`).join('');
+  const lado = (l) => r.g.filter(g => g[2] === l).map(g => `<span><em>${esc(g[0])}'</em> ${esc(String(g[1]).trim().split(' ').slice(-1)[0] || g[1])}${g[3] === 'PENALTY' ? ' (p)' : g[3] === 'OWN' ? ' (e.c.)' : ''}</span>`).join('');
   const roja = (n) => n ? `<span class="fg-roja">${'<i></i>'.repeat(n)}</span>` : '';
   if (!r.g.length && !r.rL && !r.rV) return '';
   if (!r.g.length) return '';
@@ -3782,6 +3970,8 @@ function htmlGolesFila(r) {
 function ponerRojas(id, r) {
   const a = document.querySelector(`a.fila[href="#/partido/${id}"]`); if (!a || !r) return;
   const eqs = a.querySelectorAll('.eq');
+  const mc = a.querySelector('[data-marc]');
+  if (mc && r.pen && !mc.querySelector('.pen')) { const t = mc.textContent.match(/(\d+)\s*-\s*(\d+)/); if (t) mc.innerHTML = marcHTML(t[1], t[2], r.pen); }
   [[eqs[0], r.rL], [eqs[1], r.rV]].forEach(([el, n]) => { if (el && n && !el.querySelector('.fg-roja')) el.insertAdjacentHTML(el === eqs[0] ? 'beforeend' : 'afterbegin', `<span class="fg-roja">${'<i></i>'.repeat(n)}</span>`); });
 }
 let buscandoGoles = false;
@@ -3852,6 +4042,7 @@ function armarMenu() {
     <a class="item" href="#/favoritos"><span style="width:20px;text-align:center">🔔</span>Avisos de gol en vivo</a>
     <a class="item" href="#/envivo"><span style="width:20px;display:flex;justify-content:center"><span class="punto" style="background:#FF3B3B;width:10px;height:10px"></span></span>En vivo gratis</a>
     <a class="item" href="#/trivia"><span style="width:20px;text-align:center">🧠</span>Trivia de fútbol</a>
+    <a class="item" href="https://www.instagram.com/tikidata.app/" target="_blank" rel="noopener"><span style="width:20px;display:flex;justify-content:center;color:#E1306C"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.2" fill="currentColor"/></svg></span>Seguinos en Instagram</a>
     <button class="item" id="btnInstalar" style="border:0;background:var(--azulreal);width:100%;margin-top:6px" ${puedeInstalar() ? '' : 'hidden'}>${svg('M12 3v12M7 10l5 5 5-5M5 21h14',20)}Instalar la app en el celular</button></div>`;
   grupos.forEach(([n, cods]) => {
     h += `<div class="grupo"><small>${n}</small>` + cods.map(c => c === 'BMETRO'
@@ -3923,7 +4114,7 @@ async function pintarHoy(fecha, deNuevo) {
     const grupos = d.grupos.slice().sort((x, y) => { const ix = ORDEN_LIGAS.indexOf(x.liga), iy = ORDEN_LIGAS.indexOf(y.liga); return (ix < 0 ? 99 : ix) - (iy < 0 ? 99 : iy); });
     const tarjeta = (g) => `<section class="tarjeta">
         <a class="cab" href="#/liga/${g.liga}">${g.emblema ? `<img class="emb" src="${esc(g.emblema)}" alt="">` : ''}<div class="t"><b>${esc(g.nombre)}</b><small>${esc(g.region)}</small></div>${svg(ICON.sig,16)}</a>
-        ${g.partidos.map(p => filaPartido(p)).join('')}</section>`;
+        ${g.partidos.map(p => filaPartido(p)).join('')}${g.mas ? `<a class="ver-mas" href="#/liga/${g.liga}">Ver ${g.mas} partido${g.mas > 1 ? 's' : ''} más ›</a>` : ''}</section>`;
     $('ligasHoy').innerHTML = grupos.length ? grupos.map(tarjeta).join('')
       : `<div class="tarjeta aviso">No hay partidos de las ligas disponibles este día.<br><a class="link" href="#/calendario">Ver el calendario</a></div>`;
   } catch (e) { if (!deNuevo && $('ligasHoy')) $('ligasHoy').innerHTML = error(e); else if (deNuevo) timerHoy = setTimeout(() => { if (location.hash === hashAntes) pintarHoy(fecha, true); }, 20000); }
@@ -4370,7 +4561,7 @@ async function vistaPartido(id, pestana, deNuevo) {
       <a href="#/liga/${p.liga}" style="flex:1;display:flex;flex-direction:column"><b style="font-size:15px">${esc(p.ligaNombre)}</b><small style="color:var(--suave);font-size:12px">${p.jornada ? 'Fecha ' + p.jornada : esc(nombreFase(p.fase))}</small></a></div>
     <section class="marcador">
       <div class="lado"><span class="esc-rojas">${escudo(p.local)}${rojas(p.local.id)}</span>${esc(p.local.nombre)}</div>
-      <div><div class="res">${jugado ? p.gl + ' - ' + p.gv : 'vs'}</div><div class="estado ${p.vivo ? 'vivo' : ''}">${p.vivo ? `<span${marcaMinuto(p)}>${esc(estadoTexto(p))}</span> · En vivo` : esc(estado)}</div></div>
+      <div>${jugado && p.penales ? '<div class="pen-t">PENALES</div>' : ''}<div class="res">${jugado ? (p.penales ? `<span class="pen">${p.penales[0]}</span>${p.gl} - ${p.gv}<span class="pen">${p.penales[1]}</span>` : p.gl + ' - ' + p.gv) : 'vs'}</div><div class="estado ${p.vivo ? 'vivo' : ''}">${p.vivo ? `<span${marcaMinuto(p)}>${esc(estadoTexto(p))}</span> · En vivo` : esc(estado)}</div></div>
       <div class="lado"><span class="esc-rojas">${escudo(p.visitante)}${rojas(p.visitante.id)}</span>${esc(p.visitante.nombre)}</div>
     </section>
     ${pest.length > 1 ? `<div class="pestanas" role="tablist">${pest.map(([t], i) => `<button role="tab" data-p="${i}" class="${i === 0 ? 'on' : ''}">${t}</button>`).join('')}</div>` : ''}
@@ -5225,7 +5416,7 @@ function contarVisitaGC(intento, pantalla) {
 }
 // Umami: cada pantalla de la app se cuenta como una página (inicio, partido, liga, calendario…)
 function contarUmami(intento, pantalla) {
-  if (window.umami && window.umami.track) { try { window.umami.track(props => ({ ...props, url: pantalla, title: 'Tiki Data ' + pantalla })); } catch (e) {} }
+  if (window.umami && window.umami.track) { try { window.umami.track(props => ({ ...props, url: pantalla + (/utm_/.test(location.search) ? location.search : ''), title: 'Tiki Data ' + pantalla })); } catch (e) {} }
   else if (intento < 20) setTimeout(() => contarUmami(intento + 1, pantalla), 500);
 }
 window.addEventListener('hashchange', () => contarVisita());
