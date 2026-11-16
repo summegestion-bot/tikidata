@@ -3453,7 +3453,7 @@ main { padding:14px 10px; display:flex; flex-direction:column; gap:14px; }
 .fila-goles:empty { display:none; }
 .fila-goles .fg { display:flex; flex-wrap:wrap; align-content:flex-start; column-gap:7px; row-gap:1px; padding:4px 8px; font-size:10px; color:#AEBBD0; line-height:1.4; min-width:0; }
 .fila-goles .fg > span { white-space:nowrap; }
-.fila-goles .fg.izq { justify-content:flex-end; text-align:right; }
+.fila-goles .fg.izq { justify-content:flex-start; text-align:left; }  /* los dos lados arrancan a la izquierda */
 .marc .pen { font-size:10px; font-weight:700; color:var(--suave); margin:0 4px; position:relative; top:-1px; }
 .marc .pen-t { display:block; font-size:7.5px; font-weight:800; letter-spacing:.08em; color:var(--suave); line-height:1; margin-bottom:2px; }
 .marc .pen-r { display:block; padding:0 4px; }
@@ -3792,10 +3792,10 @@ select { width:100%; min-height:44px; border-radius:10px; border:1px solid var(-
   .cortina .fondo, #abrirMenu, #cerrarMenu { display:none !important; }
   .cortina aside { width:300px; max-width:none; }
   .app { max-width:860px; margin-left:max(320px, calc(50vw - 280px)); margin-right:auto; }
-  nav.abajo { left:300px; }
-  .fila-goles .fg { display:grid; grid-template-columns:repeat(3, max-content); justify-content:start; }
-  .fila-goles .fg.izq { justify-content:end; }
-  nav.abajo div { max-width:860px; }
+  nav.abajo { display:none !important; }  /* en la compu se navega desde el menú de la izquierda */
+  .app { padding-bottom:30px; }
+  .cortina aside { scrollbar-width:none; -ms-overflow-style:none; }  /* sin la barrita: se mueve con la ruedita o el teclado */
+  .cortina aside::-webkit-scrollbar { display:none; }
 }
 </style>
 </head>
