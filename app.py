@@ -321,6 +321,37 @@ def al_dia(ps, cod, fecha):
     return ps
 
 
+_clubes_pais = {}
+
+
+def datos_clubes_pais(region):
+    """Nombres de los clubes de un país (de sus ligas que ya seguimos), para ponerlos primero
+    a quien mira desde ese país. Se arma una vez cada 12 horas y sale de datos que la app ya pide."""
+    guardado = _clubes_pais.get(region)
+    if guardado and time.time() - guardado[0] < 12 * 3600:
+        return guardado[1]
+    nombres = set()
+    for cod, (nom, reg) in list(HL_LIGAS.items()):
+        if reg == region:
+            try:
+                for p in hl_temporada(cod):
+                    nombres.update((p["local"]["nombre"], p["visitante"]["nombre"]))
+            except Exception:
+                pass
+    for liga, (nom, reg) in LIGAS.items():
+        if reg == region:
+            try:
+                for m in (api(f"/competitions/{liga}/matches", ttl=1800) or {}).get("matches", []):
+                    for lado in ("homeTeam", "awayTeam"):
+                        t = m.get(lado) or {}
+                        nombres.update(x for x in (t.get("shortName"), t.get("name")) if x)
+            except Exception:
+                pass
+    res = {"region": region, "clubes": sorted(nombres)}
+    _clubes_pais[region] = (time.time(), res)
+    return res
+
+
 def datos_hoy(fecha):
     grupos_hl = []
     if HL_KEY:
@@ -335,13 +366,12 @@ def datos_hoy(fecha):
             resultados = list(ex.map(uno, [c for c in HL_LIGAS if c not in _hl_no_encontradas]))
         for cod, ps in resultados:
             if ps:
-                mas = 0
+                top = None
                 if cod in LIGAS_CHICAS and len(ps) > 5:
-                    # liga o copa chica: en la portada solo los 5 partidos más importantes, el resto en "ver más"
-                    elegidos = sorted(ps, key=lambda p: (-importancia(p), p["hora"]))[:5]
-                    mas = len(ps) - 5
-                    ps = [p for p in ps if p in elegidos]
-                grupos_hl.append({"liga": cod, "nombre": HL_LIGAS[cod][0], "region": HL_LIGAS[cod][1], "mas": mas,
+                    # liga o copa chica: en la portada van los 5 partidos más importantes y el resto en "ver más".
+                    # Se mandan todos: si la liga es del país de quien mira, la página los muestra completos.
+                    top = [p["id"] for p in sorted(ps, key=lambda p: (-importancia(p), p["hora"]))[:5]]
+                grupos_hl.append({"liga": cod, "nombre": HL_LIGAS[cod][0], "region": HL_LIGAS[cod][1], "top": top,
                                   "emblema": ps[0]["ligaEmblema"], "partidos": [{k: v for k, v in p.items() if k != "_inicio"} for p in ps]})
     res = datos_hoy_fd(fecha)
     res["grupos"] = sorted(grupos_hl + res["grupos"], key=lambda g: ORDEN_LIGAS.index(g["liga"]) if g["liga"] in ORDEN_LIGAS else 99)
@@ -1556,8 +1586,18 @@ def _info_jugador(d):
         if unidad == "m":
             return f"{num / 100:.2f} m" if num > 3 else f"{num:.2f} m"
         return f"{round(num)} kg"
+    altura, peso = medida(plano.get("height"), "m"), medida(plano.get("weight"), "kg")
+    # si un dato no tiene sentido para un futbolista, no se muestra (mejor nada que algo mal)
+    try:
+        edad = int(edad) if edad not in (None, "") and 15 <= int(edad) <= 45 else None
+    except Exception:
+        edad = None
+    if altura and not 1.50 <= float(altura.split()[0]) <= 2.10:
+        altura = ""
+    if peso and not 50 <= float(peso.split()[0]) <= 110:
+        peso = ""
     return {"nacionalidad": nac if isinstance(nac, str) else "", "bandera": BANDERAS.get(normalizar(nac if isinstance(nac, str) else "").strip(), ""),
-            "edad": edad, "altura": medida(plano.get("height"), "m"), "peso": medida(plano.get("weight"), "kg")}
+            "edad": edad, "altura": altura, "peso": peso, "_nombre": str(plano.get("name") or plano.get("fullName") or "")}
 
 
 def _crudo_fd(id_num):
@@ -1664,10 +1704,21 @@ def datos_jugadores_partido(id_num):
             jugadores += [j for j in x.get("substitutes") or [] if isinstance(j, dict)]
     jugadores = [j for j in jugadores if (j.get("id") or j.get("playerId")) and not _desconocido(j.get("name"))][:50]
 
+    restantes = _hl["restantes"] if _hl["restantes"] is not None else HL_LIMITE - _hl["usados"]
+    hay_cupo = restantes > (_hl["limite"] or HL_LIMITE) * 0.4
+
     def uno(j):
         pid = j.get("id") or j.get("playerId")
         try:
-            return j, _info_jugador(hl(f"/players/{pid}", ttl=30 * 86400))
+            if not hay_cupo and ("hl" + f"/players/{pid}" + "{}") not in _memoria:
+                return j, None  # con pocos pedidos en el día, solo los que ya estaban guardados
+            info = _info_jugador(hl(f"/players/{pid}", ttl=30 * 86400))
+            # que la ficha sea del mismo jugador: tiene que coincidir el apellido
+            ap = normalizar(j.get("name")).split()
+            nom = normalizar(info.pop("_nombre", ""))
+            if nom and ap and ap[-1] not in nom.split():
+                return j, None
+            return j, info
         except Exception:
             return j, None
     from concurrent.futures import ThreadPoolExecutor
@@ -1926,8 +1977,8 @@ def plantel_hl(id_txt, partidos=5):
             if isinstance(j, dict) and j.get("name"):
                 vistos.setdefault(j["name"], (j.get("position") or "", j.get("number")))
     for n, (pos, num) in vistos.items():
-        plantel.append({"id": None, "nombre": n, "posicion": pos, "nacimiento": "",
-                        "nacionalidad": f"Camiseta {num}" if num else "", "foto": ""})
+        plantel.append({"id": None, "nombre": n, "posicion": pos, "nacimiento": "", "numero": num,
+                        "nacionalidad": "", "foto": ""})
     return plantel
 
 
@@ -3593,7 +3644,8 @@ nav.abajo .on { color:var(--azul); }
 .num-c.dt { background:#3A4458; color:#EEF2F7; border-color:#5B6B82; font-size:12px; }
 .bandera { position:absolute; left:-6px; top:-6px; font-size:15px; font-style:normal; line-height:1; }
 .fjug-t { display:flex; flex-direction:column; min-width:0; }
-.fjug-t small { font-size:11.5px; color:var(--suave); } .fjug-t b { font-size:14.5px; }
+.fjug-t small { font-size:10.5px; color:var(--suave); text-transform:uppercase; letter-spacing:.04em; font-weight:700; }
+.fjug-x { font-size:11.5px; color:#9AA8BA; margin-top:1px; } .fjug-t b { font-size:14.5px; }
 .mks { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
 .mk { font-size:11.5px; font-weight:700; color:#C7D2E0; background:rgba(255,255,255,.05); padding:2px 7px; border-radius:6px; display:inline-flex; align-items:center; gap:4px; }
 .mk.sale { color:#EF4444; } .mk.entra { color:#22C55E; } .mk.asis { color:#8FB8FA; }
@@ -3952,6 +4004,44 @@ function filaPartido(p, mostrarLiga=false) {
     ${jugado && (p.terminado || p.vivo) ? `<span class="fila-goles" data-goles="${p.id}"${p.vivo ? ' data-vivo="1"' : ''}>${RES_GOLES[p.id] ? htmlGolesFila(RES_GOLES[p.id].d) : ''}</span>` : ''}</span>
   </a>`;
 }
+// ---------- País de quien mira: se saca de la zona horaria del celular o la compu (no pide nada a internet) ----------
+const ZONA_PAIS = { 'America/Montevideo':'Uruguay', 'America/Santiago':'Chile', 'America/Punta_Arenas':'Chile', 'America/Bogota':'Colombia', 'America/Lima':'Perú',
+  'America/Asuncion':'Paraguay', 'America/La_Paz':'Bolivia', 'America/Caracas':'Venezuela', 'America/Guayaquil':'Ecuador', 'Europe/Madrid':'España',
+  'Atlantic/Canary':'España', 'Europe/London':'Inglaterra', 'Europe/Rome':'Italia', 'Europe/Berlin':'Alemania', 'Europe/Paris':'Francia', 'Europe/Lisbon':'Portugal',
+  'Europe/Amsterdam':'Países Bajos', 'Asia/Riyadh':'Arabia Saudita' };
+const MI_PAIS = (() => {
+  let z = ''; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+  if (/^America\/(Argentina|Buenos_Aires|Cordoba|Mendoza|Catamarca|Jujuy)/.test(z)) return 'Argentina';
+  if (/^America\/(Sao_Paulo|Fortaleza|Recife|Bahia|Belem|Manaus|Cuiaba|Campo_Grande|Porto_Velho|Boa_Vista|Rio_Branco|Maceio|Araguaina|Santarem|Noronha)/.test(z)) return 'Brasil';
+  if (/^America\/(Mexico_City|Monterrey|Merida|Cancun|Chihuahua|Hermosillo|Mazatlan|Tijuana|Bahia_Banderas|Matamoros|Ojinaga)/.test(z)) return 'México';
+  if (/^America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Detroit|Indiana|Kentucky|Boise)/.test(z) || z === 'Pacific/Honolulu') return 'Estados Unidos';
+  return ZONA_PAIS[z] || 'Argentina';
+})();
+let MIS_CLUBES = new Set();
+try { const x = JSON.parse(localStorage.getItem('clubes_' + MI_PAIS) || 'null'); if (x && Date.now() - x.t < 7 * 864e5) MIS_CLUBES = new Set(x.c); } catch (e) {}
+let clubesPedidos = false;
+function cargarMisClubes() {
+  if (clubesPedidos) return; clubesPedidos = true;
+  pedir('/api/clubes_pais?region=' + encodeURIComponent(MI_PAIS)).then(d => {
+    const nuevos = new Set((d.clubes || []).map(nrm)); if (!nuevos.size) return;
+    const cambio = nuevos.size !== MIS_CLUBES.size; MIS_CLUBES = nuevos;
+    try { localStorage.setItem('clubes_' + MI_PAIS, JSON.stringify({ t: Date.now(), c: [...nuevos] })); } catch (e) {}
+    if (cambio && $('ligasHoy') && window.FECHA_HOY) pintarHoy(window.FECHA_HOY, true);
+  }).catch(() => {});
+}
+const esDeMiPais = (p) => [p.local.nombre, p.visitante.nombre].some(n => n === MI_PAIS || MIS_CLUBES.has(nrm(n)));
+// cada liga: primero los partidos del país de quien mira; en las ligas chicas, solo 5 (salvo que sea del propio país)
+function armarGrupo(g) {
+  const local = g.region === MI_PAIS;
+  let ps = g.partidos.slice().sort((a, b) => esDeMiPais(b) - esDeMiPais(a));
+  let mas = g.mas || 0;
+  if (g.top && !local && ps.length > 5) {
+    const elegidos = new Set(ps.filter(esDeMiPais).map(p => p.id).concat(g.top).slice(0, 5));
+    const quedan = ps.filter(p => elegidos.has(p.id));
+    mas = ps.length - quedan.length; ps = quedan.sort((a, b) => (esDeMiPais(b) - esDeMiPais(a)) || a.hora.localeCompare(b.hora));
+  }
+  return Object.assign({}, g, { partidos: ps, mas, _mio: local || ps.some(esDeMiPais) ? 1 : 0 });
+}
 // marcador con la definición por penales: el numerito al costado de cada club y "PENALES" arriba
 function marcHTML(gl, gv, pen) {
   if (!pen) return gl + ' - ' + gv;
@@ -4083,6 +4173,7 @@ async function vistaInicio(fecha) {
 }
 let timerHoy = null; const MARC_PREV = {};
 async function pintarHoy(fecha, deNuevo) {
+  window.FECHA_HOY = fecha; cargarMisClubes();
   clearTimeout(timerHoy);
   const favs = leer('tiki_favs', []);
   const hashAntes = location.hash;
@@ -4111,7 +4202,13 @@ async function pintarHoy(fecha, deNuevo) {
     $('favs').innerHTML = favHTML;
     if (favs.length && !deFavs.length) cargarProximosFavs(favs);
     // las ligas más importantes primero (el orden lo arma el servidor, y se repite acá por las dudas)
-    const grupos = d.grupos.slice().sort((x, y) => { const ix = ORDEN_LIGAS.indexOf(x.liga), iy = ORDEN_LIGAS.indexOf(y.liga); return (ix < 0 ? 99 : ix) - (iy < 0 ? 99 : iy); });
+    // primero lo del país de quien mira (sus ligas, su selección y sus clubes en las copas); después, las ligas más importantes
+    const orden = (g) => { const i = ORDEN_LIGAS.indexOf(g.liga); return i < 0 ? 99 : i; };
+    const armados = d.grupos.map(armarGrupo);
+    // la liga principal del país (la primera de las suyas en importancia) va arriba de todo
+    const principal = armados.filter(g => g.region === MI_PAIS).sort((x, y) => orden(x) - orden(y))[0];
+    const clave = (g) => g === principal ? -1 : orden(g);
+    const grupos = armados.sort((x, y) => (y._mio - x._mio) || (clave(x) - clave(y)));
     const tarjeta = (g) => `<section class="tarjeta">
         <a class="cab" href="#/liga/${g.liga}">${g.emblema ? `<img class="emb" src="${esc(g.emblema)}" alt="">` : ''}<div class="t"><b>${esc(g.nombre)}</b><small>${esc(g.region)}</small></div>${svg(ICON.sig,16)}</a>
         ${g.partidos.map(p => filaPartido(p)).join('')}${g.mas ? `<a class="ver-mas" href="#/liga/${g.liga}">Ver ${g.mas} partido${g.mas > 1 ? 's' : ''} más ›</a>` : ''}</section>`;
@@ -4638,8 +4735,9 @@ function listaJugadores(p, ev) {
       ...(e.asist || []).map(m => `<span class="mk asis">👟 Asist. ${esc(m)}'</span>`),
       e.sale ? `<span class="mk sale">▼ ${esc(e.sale)}'</span>` : '', e.entra ? `<span class="mk entra">▲ ${esc(e.entra)}'</span>` : '',
       e.lesion ? `<span class="mk">🩹 Lesión ${esc(e.lesion)}'</span>` : ''].join('');
+    const datos = [inf.edad ? inf.edad + ' años' : '', inf.altura ? inf.altura.replace('.', ',') : '', inf.peso || ''].filter(Boolean).join(' · ');
     return `<div class="fjug"><span class="num-c" style="background:${col.c1};color:${col.c2};border-color:${col.c2}">${j.numero ?? '–'}</span>
-      <span class="fjug-t"><small>${POS_LARGA[pos] || ''}</small><b>${esc(j.nombre)}</b>${marcas ? `<span class="mks">${marcas}</span>` : ''}</span>
+      <span class="fjug-t"><small>${esc(posCompleta(j.posicion, pos))}</small><b>${esc(j.nombre)}</b>${datos ? `<span class="fjug-x">${esc(datos)}</span>` : ''}${marcas ? `<span class="mks">${marcas}</span>` : ''}</span>
       <span class="fjug-d">${puntajeDe(p, j)}</span></div>`;
   };
   return `<section class="tarjeta"><div class="cab"><div class="t"><b>Titulares</b><small>${esc(p[k].nombre)}${eq.formacion ? ' · ' + esc(eq.formacion) : ''}</small></div></div>
@@ -4647,7 +4745,14 @@ function listaJugadores(p, ev) {
       ${eq.filas.flatMap((f, i) => f.map(j => fila(j, posDeTexto(j.posicion) || posDeFila(i, n)))).join('')}</section>
     ${eq.suplentes.length ? `<section class="tarjeta"><div class="cab"><div class="t"><b>Suplentes</b></div></div>${eq.suplentes.map(j => fila(j, posDeTexto(j.posicion) || 'SUP')).join('')}</section>` : ''}`;
 }
+// la posición escrita completa ("Delantero", "Lateral derecho"...), nunca con siglas
+function posCompleta(texto, pos) {
+  const t = String(texto || '').trim();
+  if (t.length > 2) return posES(t);
+  return POS_LARGA[pos] || POS_LARGA[posDeTexto(t)] || '';
+}
 function activarFormacion(p, ev) {
+  cargarInfoJugadores(p, ev);
   document.querySelectorAll('[data-flado]').forEach(b => b.onclick = () => {
     FORM.lado = b.dataset.flado;
     document.querySelectorAll('[data-flado]').forEach(x => x.classList.toggle('on', x === b));
@@ -5099,7 +5204,7 @@ function dibujarClub(c) {
         ${c.proximos.length ? c.proximos.map(p => { const d = new Date(p.fecha + 'T12:00:00'); return `<div style="padding:8px 12px 0;font-size:11px;font-weight:700;color:var(--suave)">${DIAS[d.getDay()]} ${d.getDate()}/${d.getMonth()+1} · ${esc(p.ligaNombre)}</div>` + filaPartido(p); }).join('') : '<div class="aviso">No hay partidos programados.</div>'}</section>
       ${c.plantel.length ? `<section class="tarjeta"><div class="cab"><div class="t"><b>Plantel actual</b><small>${c.plantelNota ? esc(c.plantelNota) + ' · ' : ''}${c.plantel.length} jugadores</small></div></div>
         ${orden.filter(g => grupos[g]).map(g => `<div style="padding:10px 12px 2px;font-size:11px;font-weight:800;letter-spacing:.6px;color:var(--suave)">${g.toUpperCase()}</div>` +
-          grupos[g].map(j => `<div class="jug" style="grid-template-columns:40px 1fr auto">${caraHTML(j)}<span><b style="font-size:14px">${esc(j.nombre)}</b>${j.nacionalidad ? `<br><small style="color:var(--suave)">${esc(j.nacionalidad)}</small>` : ''}</span><small style="color:var(--suave)">${j.nacimiento ? edad(j.nacimiento) : ''}</small></div>`).join('')).join('')}</section>` : ''}
+          grupos[g].map(j => `<div class="jug" style="grid-template-columns:40px 1fr auto"><span class="num-c" style="background:var(--sup);color:var(--texto);border-color:#3A4A63">${j.numero ?? '–'}</span><span class="fjug-t">${posCompleta(j.posicion) ? `<small>${esc(posCompleta(j.posicion))}</small>` : ''}<b style="font-size:14px">${esc(j.nombre)}</b>${j.nacionalidad ? `<small style="text-transform:none;letter-spacing:0;font-weight:500">${esc(j.nacionalidad)}</small>` : ''}</span><small style="color:var(--suave)">${j.nacimiento ? edad(j.nacimiento) : ''}</small></div>`).join('')).join('')}</section>` : ''}
       ${c.descripcion ? `<section class="tarjeta pad"><h2 style="margin:0 0 8px;font-size:15px">Historia</h2><p style="margin:0;font-size:13px;line-height:1.55;color:#C7D2E0">${esc(c.descripcion)}…</p></section>` : ''}
       <p class="nota-pie">Datos de football-data.org y Highlightly. Clubes argentinos: datos revisados por Tiki Data.</p>
     </main>`;
@@ -5595,6 +5700,8 @@ class Manejador(BaseHTTPRequestHandler):
             self.json(lambda: datos_resumen_goles([x for x in q["ids"].split(",") if x]))
         elif url.path == "/api/hl_muestra" and re.fullmatch(r"h\d{1,12}", q.get("id", "")):
             self.json(lambda: hl_muestra(q["id"][1:]))
+        elif url.path == "/api/clubes_pais" and q.get("region", "") in {r for _, r in list(HL_LIGAS.values()) + list(LIGAS.values())} - {"Europa", "Sudamérica", "Selecciones"}:
+            self.json(lambda: datos_clubes_pais(q["region"]))
         elif url.path == "/api/jugadores_partido" and re.fullmatch(r"h\d{1,12}", q.get("id", "")):
             self.json(lambda: datos_jugadores_partido(q["id"][1:]))
         elif url.path == "/api/estadisticas" and re.fullmatch(r"h\d{1,12}", q.get("id", "")):
