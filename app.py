@@ -1661,19 +1661,55 @@ def _min_base(m):
         return 0
 
 
-def separar_penales(eventos, id_local):
-    """La definición por penales no son goles del partido: se sacan de la lista y se cuentan aparte.
-    Se reconoce como la tanda final de 4 o más penales seguidos, después del minuto 90."""
-    es_pen = lambda e: e["tipo"] in ("Penalty", "Missed Penalty", "Penalty Missed", "Penalty Saved") and _min_base(e["minuto"]) >= 90
+_TIPO_GOL = ("Goal", "Own Goal", "Penalty")
+_TIPO_PEN = ("Penalty", "Missed Penalty", "Penalty Missed", "Penalty Saved")
+
+
+def _es_pen_tanda(e):
+    return e["tipo"] in _TIPO_PEN or bool(re.search(r"shoot.?out", e["tipo"], re.I))
+
+
+def _pen_convertido(e):
+    t = e["tipo"]
+    return t in ("Penalty", "Goal") or (bool(re.search(r"shoot.?out", t, re.I)) and not re.search(r"miss|saved|fail", t, re.I))
+
+
+def separar_penales(eventos, id_local, gl=None, gv=None):
+    """La definición por penales no son goles del partido: se sacan de la lista y se guardan aparte (la tanda).
+    Se reconoce como la tanda final de 4 o más penales seguidos después del minuto 90; y si el marcador dice
+    menos goles de los que aparecen, los que sobran al final también son de la tanda."""
+    def armar(tanda):
+        pl = sum(1 for e in tanda if _pen_convertido(e) and e["equipo"] == id_local)
+        pv = sum(1 for e in tanda if _pen_convertido(e) and e["equipo"] != id_local)
+        lista = [{"jugador": e["jugador"], "equipo": e["equipo"], "convertido": _pen_convertido(e),
+                  "atajado": bool(re.search(r"saved", e["tipo"], re.I))} for e in tanda]
+        return [pl, pv], lista
+    # 1) eventos marcados como tanda ("Penalty Shootout ...")
+    marcados = [e for e in eventos if re.search(r"shoot.?out", e["tipo"], re.I)]
+    if len(marcados) >= 2:
+        pen, lista = armar(marcados)
+        return [e for e in eventos if e not in marcados], pen, lista
+    # 2) racha final de penales después del 90
+    es_pen = lambda e: _es_pen_tanda(e) and _min_base(e["minuto"]) >= 90
     i = len(eventos)
     while i > 0 and (es_pen(eventos[i - 1]) or not re.search(r"goal|penalty", eventos[i - 1]["tipo"], re.I) and _min_base(eventos[i - 1]["minuto"]) >= 120):
         i -= 1
     tanda = [e for e in eventos[i:] if es_pen(e)]
-    if len(tanda) < 4 or len({e["equipo"] for e in tanda}) < 2:
-        return eventos, None
-    pl = sum(1 for e in tanda if e["tipo"] == "Penalty" and e["equipo"] == id_local)
-    pv = sum(1 for e in tanda if e["tipo"] == "Penalty" and e["equipo"] != id_local)
-    return eventos[:i] + [e for e in eventos[i:] if not es_pen(e)], [pl, pv]
+    if len(tanda) >= 4 and len({e["equipo"] for e in tanda}) >= 2:
+        pen, lista = armar(tanda)
+        return eventos[:i] + [e for e in eventos[i:] if not es_pen(e)], pen, lista
+    # 3) control con el marcador: si hay más goles que los del resultado, los últimos son de la tanda
+    if gl is not None and gv is not None:
+        goles = [k for k, e in enumerate(eventos) if e["tipo"] in _TIPO_GOL]
+        sobran = len(goles) - (gl + gv)
+        if sobran >= 2:
+            desde = goles[-sobran]
+            if _min_base(eventos[desde]["minuto"]) >= 90:
+                tanda = [e for e in eventos[desde:] if e["tipo"] in _TIPO_GOL or _es_pen_tanda(e)]
+                if len({e["equipo"] for e in tanda}) >= 2:
+                    pen, lista = armar(tanda)
+                    return eventos[:desde] + [e for e in eventos[desde:] if e not in tanda], pen, lista
+    return eventos, None, []
 
 
 def resumen_goles(id_txt):
@@ -1812,7 +1848,11 @@ def datos_partido_hl(id_num, ligero=False):
     for e in eventos:
         if re.search(r"subst", e["tipo"], re.I) and e["sale"]:
             e["jugador"], e["sale"] = e["sale"], e["jugador"]  # el que entra / el que sale
-    eventos, res["penales"] = separar_penales(eventos, res["local"]["id"])
+    eventos, res["penales"], res["tanda"] = separar_penales(eventos, res["local"]["id"], res.get("gl"), res.get("gv"))
+    if not res["penales"]:  # si Highlightly trae el resultado de los penales aparte, se usa ese
+        mp = re.match(r"\s*(\d+)\s*-\s*(\d+)", str(((m.get("state") or {}).get("score") or {}).get("penalties") or ""))
+        if mp:
+            res["penales"] = [int(mp.group(1)), int(mp.group(2))]
     res["eventos"] = eventos
     res["goles"] = [{"minuto": e["minuto"], "jugador": e["jugador"], "asistencia": e["asistencia"], "equipo": e["equipo"],
                      "tipo": "OWN" if e["tipo"] == "Own Goal" else "PENALTY" if e["tipo"] == "Penalty" else ""}
@@ -3712,6 +3752,10 @@ nav.abajo .on { color:var(--azul); }
 .mm2-ic { flex:none; width:18px; height:18px; opacity:.95; } .mm2-ic svg { width:18px; height:18px; display:block; }
 .mm2-emo { display:block; font-size:15px; line-height:18px; text-align:center; }
 .mm2-var { display:inline-flex; align-items:center; justify-content:center; width:38px; height:22px; border-radius:5px; background:#EEF2F7; color:#0B1220; font-size:11px; font-weight:900; letter-spacing:.5px; border:2px solid #0B1220; box-shadow:0 0 0 1.5px #EEF2F7; }
+.mm2-sep.tanda span{background:#F5C400;color:#0A0D14;font-weight:800}
+.mm2-card.pen-no{opacity:.75}
+.mm2-min.pen-n{font-weight:800;color:#F5C400}
+.mm2-res{white-space:nowrap}
 .mm2-ic:has(.mm2-var) { width:40px; height:24px; }
 .mm2-ic:has(.mm2-palo) { width:38px; height:24px; } .mm2-palo { position:relative; display:block; width:38px; height:24px; } .mm2-ic .mm2-palo svg, .mm2-palo svg { width:38px; height:24px; display:block; } .mm2-palo i { position:absolute; left:23.4px; top:4.5px; font-style:normal; font-size:12px !important; line-height:12px; width:12px; height:12px; }
 .mm2-txt { display:flex; flex-direction:column; min-width:0; }
@@ -4968,7 +5012,29 @@ function panelMinuto(p) {
   return `<section class="tarjeta mm2">
     <div class="mm2-cab"><span class="mm2-eq">${escImg(p.local)}<b>${esc(p.local.nombre)}</b></span><span class="mm2-eq der"><b>${esc(p.visitante.nombre)}</b>${escImg(p.visitante)}</span></div>
     <div class="mm2-cuerpo"><div class="mm2-sep"><span>Primer tiempo</span></div>${filas}
-      ${p.terminado ? `<div class="mm2-sep fin"><span>Final · ${p.gl ?? gl} - ${p.gv ?? gv}</span></div>` : p.vivo ? '<div class="mm2-sep vivo"><span>En juego</span></div>' : ''}</div></section>`;
+      ${p.terminado ? `<div class="mm2-sep fin"><span>${(p.tanda && p.tanda.length) || p.penales ? 'Fin del partido' : 'Final'} · ${p.gl ?? gl} - ${p.gv ?? gv}</span></div>` : p.vivo && !(p.tanda && p.tanda.length) ? '<div class="mm2-sep vivo"><span>En juego</span></div>' : ''}
+      ${panelTanda(p, cL, cV)}</div></section>`;
+}
+
+// Tanda de penales: aparte, para que no parezcan goles del partido
+function panelTanda(p, cL, cV) {
+  const t = p.tanda || [];
+  if (!t.length && !p.penales) return '';
+  let pl = 0, pv = 0, nL = 0, nV = 0;
+  const filas = t.map(k => {
+    const loc = String(k.equipo) === String(p.local.id);
+    loc ? nL++ : nV++;
+    if (k.convertido) loc ? pl++ : pv++;
+    const ic = k.convertido ? ICO.gol : ICO.errado;
+    const tit = k.convertido ? 'Adentro' : k.atajado ? 'Atajado' : 'Errado';
+    const tarjeta = `<div class="mm2-card ${loc ? 'izq' : 'der'} ${k.convertido ? 'pen-ok' : 'pen-no'}" style="--ce:${loc ? cL : cV}"><span class="mm2-ic">${ic}</span>
+      <span class="mm2-txt"><small>${tit}<span class="mm2-res">${pl}-${pv}</span></small><b class="mm2-nom">${esc(k.jugador || '')}</b></span></div>`;
+    return `<div class="mm2-fila">${loc ? tarjeta : '<span></span>'}<span class="mm2-min pen-n">${loc ? nL : nV}°</span>${loc ? '<span></span>' : tarjeta}</div>`;
+  }).join('');
+  const [a, b] = p.penales || [pl, pv];
+  const gana = a > b ? p.local.nombre : b > a ? p.visitante.nombre : '';
+  return `<div class="mm2-sep tanda"><span>🥅 Tanda de penales</span></div>${filas}
+    ${p.terminado ? `<div class="mm2-sep fin"><span>Penales · ${a} - ${b}${gana ? ' · Ganó ' + esc(gana) : ''}</span></div>` : '<div class="mm2-sep vivo"><span>Tanda en juego</span></div>'}`;
 }
 
 /* ---------- Fechas de un torneo: en orden de calendario y arrancando en la que se juega ahora ---------- */
