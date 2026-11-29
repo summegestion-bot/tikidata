@@ -4825,12 +4825,62 @@ const PALABRAS_ES = { shots:'remates', shot:'remate', on:'al', target:'arco', of
   long:'largos', balls:'pelotazos', key:'clave', touches:'toques', in:'en', the:'', of:'de', penalties:'penales', penalty:'penal', saved:'atajados', counter:'contra', assists:'asistencias',
   goal:'arco', accuracy:'precisión', attempted:'intentadas', attempts:'intentos', area:'área', penalty:'penal', against:'en contra', conceded:'recibidos', fast:'rápidos', breaks:'contraataques', tackle:'quite', duel:'duelo', dispossessed:'pérdidas de pelota', possession_won:'recuperaciones', won_possession:'recuperaciones', clean:'valla', sheet:'invicta', minutes:'minutos', played:'jugados', rating:'puntaje', average:'promedio', height:'altura', substitutions:'cambios', substitution:'cambio', cards:'tarjetas', card:'tarjeta', blocks:'bloqueos', punches:'despejes de puño', runs:'salidas', out:'afuera', high:'altas', claims:'atajadas por arriba', ratio:'promedio', successful_dribbles:'gambetas exitosas', percentage:'(%)', percent:'(%)', prevented:'evitados', created:'creadas', opposition:'rival', insidebox:'dentro del área', outsidebox:'fuera del área', distance:'distancia', covered:'recorrida', sprints:'piques', recoveries:'recuperaciones', lost:'perdidas', possession_lost:'pérdidas', ground:'por abajo', final:'último', third:'tercio', entries:'llegadas', errors:'errores', lead:'que terminan en', to:'', attempts:'intentos', fouled:'faltas recibidas', committed:'cometidas', xg:'xG', xa:'xA' };
 const _nrmStat = (x) => String(x).toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Traducción armada: sustantivo + adjetivos + lugar ("Successful long passes" -> "Pases largos exitosos")
+const ST_NOMBRE = { pass:['pases','m'], passes:['pases','m'], shot:['remates','m'], shots:['remates','m'], duel:['duelos','m'], duels:['duelos','m'],
+  tackle:['quites','m'], tackles:['quites','m'], cross:['centros','m'], crosses:['centros','m'], dribble:['gambetas','f'], dribbles:['gambetas','f'],
+  chance:['chances','f'], chances:['chances','f'], touch:['toques','m'], touches:['toques','m'], clearance:['despejes','m'], clearances:['despejes','m'],
+  interception:['intercepciones','f'], interceptions:['intercepciones','f'], save:['atajadas','f'], saves:['atajadas','f'], foul:['faltas','f'], fouls:['faltas','f'],
+  corner:['córners','m'], corners:['córners','m'], attack:['ataques','m'], attacks:['ataques','m'], goal:['goles','m'], goals:['goles','m'],
+  ball:['pelotas','f'], balls:['pelotas','f'], header:['cabezazos','m'], headers:['cabezazos','m'], recovery:['recuperaciones','f'], recoveries:['recuperaciones','f'],
+  error:['errores','m'], errors:['errores','m'], offside:['offsides','m'], offsides:['offsides','m'], card:['tarjetas','f'], cards:['tarjetas','f'],
+  block:['bloqueos','m'], blocks:['bloqueos','m'], kick:['tiros','m'], kicks:['tiros','m'], run:['corridas','f'], runs:['corridas','f'], sprint:['piques','m'], sprints:['piques','m'],
+  possession:['posesión','f'], assist:['asistencias','f'], assists:['asistencias','f'], penalty:['penales','m'], penalties:['penales','m'], substitution:['cambios','m'], substitutions:['cambios','m'] };
+const ST_ADJ = { successful:['exitosos','exitosas'], failed:['fallidos','fallidas'], unsuccessful:['fallidos','fallidas'], accurate:['precisos','precisas'], inaccurate:['imprecisos','imprecisas'],
+  backward:['hacia atrás','hacia atrás'], backwards:['hacia atrás','hacia atrás'], forward:['hacia adelante','hacia adelante'], forwards:['hacia adelante','hacia adelante'],
+  sideways:['laterales','laterales'], long:['largos','largas'], short:['cortos','cortas'], aerial:['aéreos','aéreas'], ground:['por abajo','por abajo'], key:['clave','clave'],
+  big:['claros','claras'], missed:['errados','erradas'], won:['ganados','ganadas'], lost:['perdidos','perdidas'], blocked:['bloqueados','bloqueadas'],
+  attempted:['intentados','intentadas'], completed:['completos','completas'], dangerous:['peligrosos','peligrosas'], red:['rojas','rojas'], yellow:['amarillas','amarillas'],
+  free:['libres','libres'], expected:['esperados','esperadas'], saved:['atajados','atajadas'], high:['altos','altas'], low:['bajos','bajas'], open:['abiertos','abiertas'],
+  through:['filtrados','filtradas'], chipped:['picados','picadas'], headed:['de cabeza','de cabeza'], fast:['rápidos','rápidas'], counter:['de contra','de contra'], total:['',''] };
+const ST_LUGAR = [
+  [/\b(?:in|into|inside|within)?\s*(?:the\s+)?(?:rival|opposition|opponents?|opponent's)\s+half\b/, 'en campo rival'],
+  [/\b(?:in|into|inside|within)?\s*(?:the\s+)?own\s+half\b/, 'en campo propio'],
+  [/\binto\s+(?:the\s+)?final\s+third\b/, 'al último tercio'],
+  [/\b(?:in|inside|within)?\s*(?:the\s+)?final\s+third\b/, 'en el último tercio'],
+  [/\b(?:in|inside|within|into)?\s*(?:the\s+)?(?:opposition|opponent|rival)\s+(?:penalty\s+)?(?:box|area)\b/, 'en el área rival'],
+  [/\b(?:in|inside|within|into)\s+(?:the\s+)?(?:penalty\s+)?(?:box|area)\b|\binside\s*box\b|\binsidebox\b/, 'dentro del área'],
+  [/\boutside\s+(?:the\s+)?(?:penalty\s+)?(?:box|area)\b|\boutside\s*box\b|\boutsidebox\b/, 'fuera del área'],
+  [/\b(?:on|off)\s+target\b/, null], [/\bper\s+game\b/, 'por partido'], [/\bfrom\s+set\s+pieces?\b/, 'de pelota parada'], [/\bfrom\s+corners?\b/, 'de córner'],
+  [/\bfrom\s+counter\s*attacks?\b/, 'de contraataque'], [/\bfrom\s+open\s+play\b/, 'en jugada'] ];
+function statArmar(n) {
+  let x = _nrmStat(n), lugar = '', pre = '';
+  if (/\b(accuracy|percentage|%)\b|%$/.test(x)) { const resto = x.replace(/\b(accuracy|percentage|percent)\b|%/g, '').trim(); return 'Precisión de ' + (statArmar(resto) || resto).toLowerCase(); }
+  if (/\bon target\b/.test(x)) { x = x.replace(/\bon target\b/, ''); lugar = 'al arco'; }
+  if (/\boff target\b/.test(x)) { x = x.replace(/\boff target\b/, ''); lugar = 'afuera'; }
+  for (const [re, es] of ST_LUGAR) if (es && re.test(x)) { x = x.replace(re, ' '); lugar = (lugar ? lugar + ' ' : '') + es; break; }
+  const ws = x.split(' ').filter(w => w && !['the','of','a','an','in','into','to','by','total','number','attempts'].includes(w));
+  const i = ws.findIndex(w => ST_NOMBRE[w]);
+  if (i < 0) return '';
+  const [nom, g] = ST_NOMBRE[ws[i]];
+  const adjs = [];
+  for (const w of ws.slice(0, i).reverse().concat(ws.slice(i + 1))) {
+    if (ST_ADJ[w]) { const a = ST_ADJ[w][g === 'f' ? 1 : 0]; if (a) adjs.push(a); }
+    else if (ST_NOMBRE[w]) adjs.push('de ' + ST_NOMBRE[w][0]);
+    else return '';   // hay una palabra que no conocemos: mejor no inventar
+  }
+  // "exitosos" y "fallidos" van al final: "Duelos aéreos exitosos"
+  adjs.sort((a, b) => (/exitos|fallid|precis/.test(a) ? 1 : 0) - (/exitos|fallid|precis/.test(b) ? 1 : 0));
+  const t = [pre, nom, ...adjs, lugar].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  return t[0].toUpperCase() + t.slice(1);
+}
 function statES(n) {
   if (!n) return '';
   if (STATS_ES[n]) return STATS_ES[n];
   const k = Object.keys(STATS_ES).find(x => _nrmStat(x) === _nrmStat(n));
   if (k) return STATS_ES[k];
-  // adjetivo + sustantivo en inglés -> sustantivo + adjetivo en castellano
+  const armado = statArmar(n);
+  if (armado) return armado;
+  // último recurso: palabra por palabra
   let ws = n.split(/[\s_]+/);
   if (ws.length === 2 && /^(successful|accurate|blocked|dangerous|total|big|key|long|missed|won)$/i.test(ws[0])) ws = [ws[1], ws[0]];
   const t = ws.map(w => PALABRAS_ES[w.toLowerCase()] ?? w).filter(Boolean).join(' ');
@@ -4841,7 +4891,7 @@ const STATS_ES = { 'Shots inside box':'Remates dentro del área', 'Shots outside
   'Interceptions':'Intercepciones', 'Clearances':'Despejes', 'Saves':'Atajadas', 'Accurate passes':'Pases correctos', 'Passes %':'Precisión de pases', 'Crosses':'Centros',
   'Dribbles':'Gambetas', 'Successful dribbles':'Gambetas exitosas', 'Duels won':'Duelos ganados', 'Aerials won':'Duelos aéreos ganados', 'Attacks':'Ataques',
   'Dangerous attacks':'Ataques peligrosos', 'Successful passes':'Pases correctos', 'Key passes':'Pases clave', 'Goalkeeper saves':'Atajadas', 'Shots':'Remates', 'Long balls':'Pelotazos', 'Assists':'Asistencias', 'Penalties':'Penales', 'Counter attacks':'Contraataques', 'Ball possession':'Posesión', 'Possession':'Posesión', 'Total shots':'Remates', 'Shots on target':'Remates al arco', 'Shots off target':'Remates afuera', 'Blocked shots':'Remates bloqueados', 'Corner kicks':'Córners', 'Corners':'Córners', 'Fouls':'Faltas', 'Offsides':'Offsides', 'Yellow cards':'Amarillas', 'Red cards':'Rojas', 'Goalkeeper saves':'Atajadas', 'Total passes':'Pases', 'Passes accurate':'Pases correctos', 'Expected goals':'Goles esperados (xG)',
-  'Red Cards':'Rojas', 'Yellow Cards':'Amarillas', 'Yellowred cards':'Doble amarilla', 'Second yellow':'Doble amarilla', 'Shots accuracy':'Precisión de remates', 'Shot accuracy':'Precisión de remates', 'Passes':'Pases', 'Long passes':'Pelotazos', 'Accurate long passes':'Pelotazos precisos', 'Dribbles attempted':'Gambetas intentadas', 'Touches in penalty area':'Toques en el área rival', 'Touches in box':'Toques en el área rival', 'Fast breaks':'Contraataques', 'Possession won':'Recuperaciones', 'Recoveries':'Recuperaciones', 'Dispossessed':'Pérdidas de pelota', 'Goals':'Goles', 'Penalty kicks':'Penales', 'Penalties won':'Penales a favor', 'Penalty saved':'Penales atajados', 'Woodwork':'Tiros al palo', 'Big chances scored':'Chances claras convertidas', 'Expected goals (xG)':'Goles esperados (xG)', 'Expected assists':'Asistencias esperadas (xA)', 'Successful crosses':'Centros precisos', 'Crosses accuracy':'Precisión de centros', 'Tackles won':'Quites ganados', 'Duels':'Duelos', 'Aerial duels':'Duelos aéreos', 'Substitutions':'Cambios', 'Shots on goal':'Remates al arco', 'Shots off goal':'Remates afuera', 'Shots insidebox':'Remates dentro del área', 'Shots outsidebox':'Remates fuera del área', 'Passes %':'Precisión de pases', 'Passes accuracy':'Precisión de pases', 'Successful passes percentage':'Precisión de pases', 'Pass accuracy':'Precisión de pases', 'expected goals':'Goles esperados (xG)', 'xG':'Goles esperados (xG)', 'Goals prevented':'Goles evitados', 'Big chances created':'Chances claras', 'Aerial duels won':'Duelos aéreos ganados', 'Ground duels won':'Duelos por abajo ganados', 'Touches in opposition box':'Toques en el área rival', 'Accurate crosses':'Centros precisos', 'Accurate long balls':'Pelotazos precisos', 'Fouls committed':'Faltas', 'Was fouled':'Faltas recibidas', 'Errors lead to goal':'Errores que terminaron en gol', 'Errors lead to shot':'Errores que terminaron en remate', 'Final third entries':'Llegadas al último tercio', 'Distance covered':'Distancia recorrida', 'Goalkeeper Saves':'Atajadas', 'Shots blocked':'Remates bloqueados' };
+  'Red Cards':'Rojas', 'Yellow Cards':'Amarillas', 'Yellowred cards':'Doble amarilla', 'Second yellow':'Doble amarilla', 'Shots accuracy':'Precisión de remates', 'Shot accuracy':'Precisión de remates', 'Passes':'Pases', 'Long passes':'Pelotazos', 'Accurate long passes':'Pelotazos precisos', 'Dribbles attempted':'Gambetas intentadas', 'Touches in penalty area':'Toques en el área rival', 'Touches in box':'Toques en el área rival', 'Fast breaks':'Contraataques', 'Possession won':'Recuperaciones', 'Recoveries':'Recuperaciones', 'Dispossessed':'Pérdidas de pelota', 'Goals':'Goles', 'Penalty kicks':'Penales', 'Penalties won':'Penales a favor', 'Penalty saved':'Penales atajados', 'Woodwork':'Tiros al palo', 'Big chances scored':'Chances claras convertidas', 'Expected goals (xG)':'Goles esperados (xG)', 'Expected assists':'Asistencias esperadas (xA)', 'Successful crosses':'Centros precisos', 'Crosses accuracy':'Precisión de centros', 'Tackles won':'Quites ganados', 'Duels':'Duelos', 'Aerial duels':'Duelos aéreos', 'Substitutions':'Cambios', 'Errors leading to goal':'Errores que terminaron en gol', 'Errors leading to shot':'Errores que terminaron en remate', 'Error leading to goal':'Errores que terminaron en gol', 'Errors lead to goal':'Errores que terminaron en gol', 'Through balls':'Pases filtrados', 'Passes in rival half':'Pases en campo rival', 'Passes into final third':'Pases al último tercio', 'Backward passes':'Pases hacia atrás', 'Forward passes':'Pases hacia adelante', 'Successful tackles':'Quites exitosos', 'Successful aerial duels':'Duelos aéreos ganados', 'Aerial duels':'Duelos aéreos', 'Failed passes':'Pases errados', 'Shots within penalty area':'Remates dentro del área', 'Shots outside penalty area':'Remates fuera del área', 'Successful long passes':'Pelotazos precisos', 'Successful passes':'Pases correctos', 'Successful crosses':'Centros precisos', 'Successful duels':'Duelos ganados', 'Successful ground duels':'Duelos por abajo ganados', 'Ground duels':'Duelos por abajo', 'Passes in own half':'Pases en campo propio', 'Touches in opposition box':'Toques en el área rival', 'Shots on goal':'Remates al arco', 'Shots off goal':'Remates afuera', 'Shots insidebox':'Remates dentro del área', 'Shots outsidebox':'Remates fuera del área', 'Passes %':'Precisión de pases', 'Passes accuracy':'Precisión de pases', 'Successful passes percentage':'Precisión de pases', 'Pass accuracy':'Precisión de pases', 'expected goals':'Goles esperados (xG)', 'xG':'Goles esperados (xG)', 'Goals prevented':'Goles evitados', 'Big chances created':'Chances claras', 'Aerial duels won':'Duelos aéreos ganados', 'Ground duels won':'Duelos por abajo ganados', 'Touches in opposition box':'Toques en el área rival', 'Accurate crosses':'Centros precisos', 'Accurate long balls':'Pelotazos precisos', 'Fouls committed':'Faltas', 'Was fouled':'Faltas recibidas', 'Errors lead to goal':'Errores que terminaron en gol', 'Errors lead to shot':'Errores que terminaron en remate', 'Final third entries':'Llegadas al último tercio', 'Distance covered':'Distancia recorrida', 'Goalkeeper Saves':'Atajadas', 'Shots blocked':'Remates bloqueados' };
 // orden: primero lo que más importa
 const STATS_ORDEN = ['Rojas','Doble amarilla','Amarillas','Posesión','Remates al arco','Remates','Goles esperados (xG)','Chances claras','Chances claras erradas','Chances claras convertidas','Tiros al palo','Penales','Penales a favor','Atajadas','Córners','Faltas','Faltas recibidas','Offsides','Precisión de remates','Pases','Pases correctos','Precisión de pases','Remates afuera','Remates bloqueados','Remates dentro del área','Remates fuera del área','Ataques peligrosos','Ataques','Contraataques','Pases clave','Centros','Centros precisos','Gambetas','Gambetas exitosas','Duelos ganados','Duelos aéreos ganados','Quites','Intercepciones','Despejes','Pelotazos','Tiros libres','Laterales','Saques de arco'];
 const ordenStat = (es) => { const i = STATS_ORDEN.indexOf(es); return i < 0 ? 999 : i; };
@@ -5617,7 +5667,7 @@ MANIFIESTO = {
     ],
 }
 SERVICE_WORKER = r"""
-const CACHE = 'tiki-v5';
+const CACHE = 'tiki-v6';
 const BASE = ['/', '/logo.png', '/icono-192.png', '/manifest.webmanifest'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', e => {
@@ -5740,6 +5790,8 @@ class Manejador(BaseHTTPRequestHandler):
             self.responder(200, "image/png", base64.b64decode(ICONOS[ICONOS_RUTAS[url.path]]))
         elif url.path == "/manifest.webmanifest":
             self.responder(200, "application/manifest+json", json.dumps(MANIFIESTO, ensure_ascii=False))
+        elif url.path == "/salud":
+            self.responder(200, "text/plain; charset=utf-8", "ok")
         elif url.path == "/sw.js":
             self.responder(200, "application/javascript; charset=utf-8", SERVICE_WORKER)
         elif url.path == "/logo.png":
@@ -5815,6 +5867,18 @@ class Manejador(BaseHTTPRequestHandler):
         pass
 
 
+def mantener_despierta():
+    """Render (plan gratis) duerme la app si nadie entra en 15 minutos, y el primero que llega espera.
+    Cada 10 minutos la app se visita a sí misma por internet, así siempre está despierta y rápida."""
+    url = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") + "/salud"
+    while True:
+        time.sleep(600)
+        try:
+            _sesion.get(url, timeout=20)
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     if not CLAVE:
         sys.exit("Falta la clave. En la compu: set FOOTBALL_DATA_KEY=tu_clave. En Render: cargala en Environment.")
@@ -5824,6 +5888,8 @@ if __name__ == "__main__":
     threading.Thread(target=precalentar, daemon=True).start()
     if HL_KEY:
         threading.Thread(target=goleadores_al_arrancar, daemon=True).start()
+    if os.environ.get("RENDER_EXTERNAL_URL"):
+        threading.Thread(target=mantener_despierta, daemon=True).start()
     if puerto_web:
         # Modo internet (Render): escucha en el puerto que le da el servicio
         servidor = ThreadingHTTPServer(("0.0.0.0", int(puerto_web)), Manejador)
