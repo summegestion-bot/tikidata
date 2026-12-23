@@ -1126,6 +1126,10 @@ def partido_hl(m, cod):
     terminado = desc.startswith("Finished") or desc == "Awarded"
     if mm and (vivo or terminado):
         gl, gv = int(mm.group(1)), int(mm.group(2))
+    # "current" ya incluye los goles del alargue; los penales vienen aparte
+    mp = re.match(r"\s*(\d+)\s*-\s*(\d+)", str(((st.get("score") or {}).get("penalties")) or ""))
+    penales = [int(mp.group(1)), int(mp.group(2))] if mp and (vivo or terminado) else None
+    alargue = bool(re.search(r"extra|\baet\b", desc, re.I))
     estado = ("PAUSED" if desc in PAUSA_HL else "IN_PLAY") if vivo else "FINISHED" if terminado else \
         "POSTPONED" if desc == "Postponed" else "CANCELLED" if desc in ("Cancelled", "Abandoned") else "TIMED"
     dt = a_hora_arg(str(m.get("date", "")).strip('"'))
@@ -1139,7 +1143,7 @@ def partido_hl(m, cod):
         "fase": None if (num and "season" in ronda.lower()) else ronda,
         "liga": cod, "ligaNombre": HL_LIGAS[cod][0], "ligaEmblema": lg.get("logo") or "",
         "local": _equipo_hl(m.get("homeTeam")), "visitante": _equipo_hl(m.get("awayTeam")),
-        "gl": gl, "gv": gv, "_inicio": dt.timestamp(),
+        "gl": gl, "gv": gv, "_inicio": dt.timestamp(), "penales": penales, "alargue": alargue,
     }
 
 
@@ -1848,7 +1852,10 @@ def datos_partido_hl(id_num, ligero=False):
     for e in eventos:
         if re.search(r"subst", e["tipo"], re.I) and e["sale"]:
             e["jugador"], e["sale"] = e["sale"], e["jugador"]  # el que entra / el que sale
+    pen_hl = res.get("penales")
     eventos, res["penales"], res["tanda"] = separar_penales(eventos, res["local"]["id"], res.get("gl"), res.get("gv"))
+    if not res["penales"] and pen_hl:
+        res["penales"] = pen_hl
     if not res["penales"]:  # si Highlightly trae el resultado de los penales aparte, se usa ese
         mp = re.match(r"\s*(\d+)\s*-\s*(\d+)", str(((m.get("state") or {}).get("score") or {}).get("penalties") or ""))
         if mp:
@@ -3571,8 +3578,13 @@ header.top { position:sticky; top:0; z-index:5; display:flex; align-items:center
 .vivos .tag { flex:none; align-self:center; font-size:11px; font-weight:800; color:var(--vivo); letter-spacing:.6px; }
 .chipvivo { flex:none; display:flex; align-items:center; gap:7px; padding:7px 10px; border-radius:10px; background:var(--tarj); border:1px solid var(--linea); font-size:12px; }
 .chipvivo b { color:var(--vivo); }
-.dias { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)) 44px; gap:6px; padding:10px 12px; background:var(--negro); }
-.dia { min-height:48px; border-radius:10px; border:0; background:var(--sup); color:#C7D2E0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+.dias { display:grid; grid-template-columns:26px repeat(5, minmax(0,1fr)) 26px 40px; gap:5px; align-items:stretch; padding:8px 10px; background:var(--negro); }
+.dia-fl { display:flex; align-items:center; justify-content:center; border-radius:8px; background:transparent; border:1px solid var(--linea); color:var(--azul); }
+.dia-fl svg { width:16px; height:16px; } .dia-fl:active { background:var(--sup); }
+.dia small i { font-style:normal; font-weight:700; opacity:.75; }
+.dias-mes { grid-column:1 / -1; display:flex; justify-content:space-between; align-items:center; font-size:11px; font-weight:800; letter-spacing:1.5px; text-transform:uppercase; color:var(--suave); padding:0 4px 2px; }
+.dias-mes a { color:var(--azul); letter-spacing:0; text-transform:none; font-weight:700; }
+.dia { min-height:44px; min-width:0; border-radius:10px; border:0; background:var(--sup); color:#C7D2E0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
 .dia small { font-size:11px; font-weight:600; opacity:.8; } .dia b { font-size:15px; }
 .dia.on { background:var(--texto); color:var(--fondo); }
 main { padding:14px 10px; display:flex; flex-direction:column; gap:14px; }
@@ -3753,6 +3765,7 @@ nav.abajo .on { color:var(--azul); }
 .mm2-emo { display:block; font-size:15px; line-height:18px; text-align:center; }
 .mm2-var { display:inline-flex; align-items:center; justify-content:center; width:38px; height:22px; border-radius:5px; background:#EEF2F7; color:#0B1220; font-size:11px; font-weight:900; letter-spacing:.5px; border:2px solid #0B1220; box-shadow:0 0 0 1.5px #EEF2F7; }
 .mm2-sep.tanda span{background:#F5C400;color:#0A0D14;font-weight:800}
+.mm2-sep.alargue span{background:#2F6BDB;color:#fff;font-weight:800}
 .mm2-card.pen-no{opacity:.75}
 .mm2-min.pen-n{font-weight:800;color:#F5C400}
 .mm2-res{white-space:nowrap}
@@ -3816,6 +3829,7 @@ nav.abajo .on { color:var(--azul); }
 .po-eq { display:flex; align-items:center; justify-content:space-between; gap:2px; height:22px; }
 .po-eq b { font-size:12px; font-weight:800; min-width:9px; text-align:right; }
 .po-eq.gana b { color:#3DD68C; } .po-eq.pierde { opacity:.45; }
+.po-eq b .po-pen { font-size:9px; font-weight:800; color:#F5C400; margin-left:2px; }
 .po-nd { width:20px; height:20px; border-radius:10px; background:#1B2E4F; color:#6F86A8; font-size:10px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; }
 .po-centro { align-items:center; justify-content:center; gap:6px; }
 .po-centro .po-llave { border-color:#E8B33A; width:100%; }
@@ -3872,6 +3886,39 @@ select { width:100%; min-height:44px; border-radius:10px; border:1px solid var(-
 .niveles-trivia { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-top:10px; }
 .nivel-trivia { display:flex; flex-direction:column; align-items:center; gap:2px; padding:10px 4px; border-radius:10px; border:1.5px solid var(--borde); background:var(--sup); font-weight:800; font-size:13px; }
 .nivel-trivia small { font-size:10px; font-weight:600; color:var(--suave); }
+.tv-hero { position:relative; overflow:hidden; border-radius:18px; padding:20px 18px 16px; background:radial-gradient(120% 90% at 85% 0%, #2F6BDB 0%, #11203A 45%, #0D1626 100%); border:1px solid var(--borde); }
+.tv-hero.ultra { background:radial-gradient(120% 90% at 85% 0%, #8E1B24 0%, #2A0C12 50%, #0B0507 100%); border-color:#5A1A22; }
+.tv-hero-top { display:flex; align-items:center; gap:8px; } .tv-hero-top span { font-size:22px; }
+.tv-hero-top small { font-size:11px; font-weight:800; letter-spacing:3px; color:#C9D8F5; }
+.tv-hero h2 { margin:10px 0 6px; font-family:Montserrat; font-size:26px; line-height:1.05; font-weight:900; }
+.tv-hero p { margin:0; font-size:13px; color:#C9D2E0; }
+.tv-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px; }
+.tv-stats div { background:rgba(5,7,13,.35); border:1px solid rgba(255,255,255,.08); border-radius:12px; padding:8px 6px; text-align:center; }
+.tv-stats b { display:block; font-family:Montserrat; font-size:18px; font-weight:900; } .tv-stats small { font-size:10px; color:#AEB9CC; font-weight:700; }
+.tv-titulo { margin:4px 2px -2px; font-size:12px; font-weight:800; letter-spacing:2px; text-transform:uppercase; color:var(--suave); }
+.tv-niveles { display:flex; flex-direction:column; gap:8px; }
+.tv-nivel { display:flex; align-items:center; gap:12px; width:100%; padding:12px 14px; border-radius:14px; border:1.5px solid var(--linea); background:var(--tarj); color:var(--texto); text-align:left; transition:transform .15s; }
+.tv-nivel:active { transform:scale(.98); }
+.tv-nivel.on { border-color:var(--azul); background:var(--tarj2); box-shadow:0 0 0 1px var(--azul) inset, 0 6px 20px rgba(79,143,247,.18); }
+.tv-emo { font-size:24px; width:32px; text-align:center; flex:none; }
+.tv-txt { flex:1; min-width:0; } .tv-txt b { display:block; font-size:15px; font-weight:800; } .tv-txt small { display:block; font-size:11.5px; color:var(--suave); margin-top:2px; line-height:1.3; }
+.tv-dato { display:flex; flex-direction:column; align-items:flex-end; gap:5px; flex:none; } .tv-dato small { font-size:10.5px; color:var(--suave); font-weight:700; white-space:nowrap; }
+.tv-fuerza { display:flex; gap:3px; } .tv-fuerza i { width:7px; height:14px; border-radius:2px; background:var(--sup); }
+.tv-fuerza i.on { background:var(--azul); }
+.tv-nivel.ultra { background:linear-gradient(100deg,#1A0A0E,#2A0C12); border-color:#5A1A22; }
+.tv-nivel.ultra .tv-fuerza i.on { background:#FF4D5A; } .tv-nivel.ultra b { color:#FF8A92; }
+.tv-nivel.ultra.on { border-color:#FF4D5A; box-shadow:0 0 0 1px #FF4D5A inset, 0 0 24px rgba(255,77,90,.35); animation:tvLate 1.6s ease-in-out infinite; }
+.tv-nivel.cerrado { opacity:.6; filter:grayscale(.6); }
+.tv-sacude { animation:tvSacude .45s; }
+@keyframes tvSacude { 20%,60% { transform:translateX(-6px); } 40%,80% { transform:translateX(6px); } }
+@keyframes tvLate { 50% { box-shadow:0 0 0 1px #FF4D5A inset, 0 0 36px rgba(255,77,90,.55); } }
+.tv-aviso { padding:12px 14px; border-radius:12px; background:#2A0C12; border:1px solid #5A1A22; color:#FFC2C6; font-size:13px; line-height:1.4; }
+.tv-cats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.tv-cat { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:14px; border-radius:14px; border:1px solid var(--linea); background:linear-gradient(160deg,var(--tarj2),var(--tarj)); color:var(--texto); text-align:left; min-height:104px; }
+.tv-cat:active { transform:scale(.98); }
+.tv-cat-emo { font-size:26px; } .tv-cat b { font-size:14px; font-weight:800; line-height:1.2; } .tv-cat small { font-size:11px; color:var(--suave); font-weight:700; margin-top:auto; }
+.tv-modo-ultra .barra-tiempo div { background:#FF4D5A; }
+.tv-modo-ultra .tarjeta.pad { border-color:#5A1A22; }
 .nivel-trivia.on { border-color:var(--azul); background:var(--tarj2); box-shadow:0 0 0 1px var(--azul) inset; }
 .opcion-trivia { min-height:54px; padding:12px 16px; border-radius:12px; border:1.5px solid var(--borde); background:var(--tarj); font-size:15px; font-weight:700; text-align:left; }
 .opcion-trivia.bien { background:#12452D; border-color:var(--verde); }
@@ -4075,6 +4122,11 @@ function minutoAhora(min, desde) {
 }
 function marcaMinuto(p) { if (!p.vivo || p.estado === 'PAUSED' || !p.minuto) return ''; return ` data-min="${esc(String(p.minuto))}" data-desde="${p.act ? p.act * 1000 : Date.now()}"`; }
 setInterval(() => document.querySelectorAll('[data-min]').forEach(el => { const t = minutoAhora(el.dataset.min, +el.dataset.desde); if (el.firstChild && el.firstChild.nodeType === 3) el.firstChild.nodeValue = t; else if (!el.children.length) el.textContent = t; }), 15000);
+// hubo alargue: lo dice Highlightly, o hay jugadas entre el 91' y el 120' (sin contar el "90+") en un partido de eliminación
+function huboAlargue(p) {
+  if (p.alargue) return true;
+  return !!p.fase && (p.eventos || []).some(e => /^(9[1-9]|1[01]\d|120)$/.test(String(e.minuto).trim()));
+}
 function estadoTexto(p) {
   if (p.vivo) return p.estado === 'PAUSED' ? 'ET' : (p.minuto ? minutoAhora(p.minuto, p.act ? p.act * 1000 : Date.now()) : 'Vivo');
   if (p.terminado) return 'Final';
@@ -4249,15 +4301,23 @@ function navAbajo(actual) {
 /* ---------- Inicio ---------- */
 async function vistaInicio(fecha) {
   fecha = fecha || hoyISO();
-  const base = new Date(hoyISO() + 'T12:00:00');
+  // la tira se centra en el día elegido; con las flechitas se pasa de a un día, sin límite de meses ni años
+  const hoy = hoyISO();
+  const base = new Date(fecha + 'T12:00:00');
+  const isoDe = (d) => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  const corrido = (n) => { const d = new Date(base); d.setDate(d.getDate() + n); return isoDe(d); };
   let dias = '';
   for (let i = -2; i <= 2; i++) {
     const d = new Date(base); d.setDate(d.getDate() + i);
-    const iso = new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
-    dias += `<a class="dia ${iso === fecha ? 'on' : ''}" href="#/dia/${iso}"><small>${i === 0 ? 'HOY' : DIAS[d.getDay()].toUpperCase()}</small><b>${d.getDate()}</b></a>`;
+    const iso = isoDe(d);
+    const otroMes = d.getMonth() !== new Date(hoy + 'T12:00:00').getMonth() || d.getFullYear() !== new Date(hoy + 'T12:00:00').getFullYear();
+    dias += `<a class="dia ${iso === fecha ? 'on' : ''}" href="#/dia/${iso}"><small>${iso === hoy ? 'HOY' : DIAS[d.getDay()].toUpperCase()}</small><b>${d.getDate()}</b>${otroMes && iso !== hoy ? `<small><i>${MESES[d.getMonth()].toUpperCase()}</i></small>` : ''}</a>`;
   }
+  const flecha = (n, txt, path) => `<a class="dia-fl" href="#/dia/${corrido(n)}" aria-label="${txt}">${svg(path, 16)}</a>`;
+  const mesTxt = `${MESES_L[base.getMonth()]} ${base.getFullYear()}`;
   $('vista').innerHTML = `<div id="vivos"></div>
-    <nav class="dias" aria-label="Día">${dias}<a class="dia" href="#/calendario" aria-label="Abrir calendario" style="color:var(--azul)">${svg(ICON.cal,20)}</a></nav>
+    <nav class="dias" aria-label="Día"><div class="dias-mes"><span>${mesTxt}</span>${fecha !== hoy ? `<a href="#/">Volver a hoy</a>` : ''}</div>
+      ${flecha(-1, 'Día anterior', 'M15 18l-6-6 6-6')}${dias}${flecha(1, 'Día siguiente', 'M9 18l6-6-6-6')}<a class="dia" href="#/calendario" aria-label="Abrir calendario" style="color:var(--azul)">${svg(ICON.cal,20)}</a></nav>
     <main><div id="favs"></div><div id="ligasHoy" style="display:flex;flex-direction:column;gap:14px"><div class="cargando">Buscando partidos…</div></div><div id="noticias"></div></main>`;
   cargarNoticias();
   pintarHoy(fecha, false);
@@ -4389,7 +4449,7 @@ async function cargarResumenYT(id) {
 }
 
 /* ---------- Trivia de fútbol (estilo Preguntados) ---------- */
-// Cada pregunta: [categoría, pregunta, respuesta correcta, otras 3 opciones, nivel (1 fácil, 2 medio, 3 difícil)]
+// Cada pregunta: [categoría, pregunta, respuesta correcta, otras 3 opciones, nivel (1 fácil, 2 medio, 3 difícil, 4 imposible, 5 ultra imposible)]
 const PREGUNTAS = [
   ['sel', '¿Cuántos Mundiales ganó la Selección Argentina?', '3', ['2', '4', '1'], 1],
   ['sel', '¿En qué país se jugó el Mundial 2022?', 'Qatar', ['Rusia', 'Brasil', 'Arabia Saudita'], 1],
@@ -4546,32 +4606,105 @@ const PREGUNTAS = [
   ['reg', '¿Cuánto pesa una pelota reglamentaria?', 'Entre 410 y 450 gramos', ['Entre 300 y 350 gramos', 'Entre 500 y 550 gramos', 'Entre 360 y 400 gramos'], 4],
   ['reg', '¿Cuánto mide el área grande desde la línea del arco hacia adentro?', '16,5 metros', ['11 metros', '18 metros', '20 metros'], 4],
   ['reg', '¿Cuánto mide el área chica desde la línea del arco hacia adentro?', '5,5 metros', ['6 metros', '4 metros', '7 metros'], 4],
+  // --- Nivel 5: Ultra imposible (solo para expertos) ---
+  ['sel', '¿Cuántos goles hizo Mario Kempes en el Mundial 1978?', '6', ['5', '7', '4'], 5],
+  ['sel', '¿A qué selección le hizo Messi su primer gol en Mundiales?', 'Serbia y Montenegro', ['Costa de Marfil', 'Países Bajos', 'México'], 5],
+  ['sel', '¿Quién hizo el tercer gol de Argentina en la final del Mundial 1986?', 'Jorge Burruchaga', ['Jorge Valdano', 'Diego Maradona', 'Héctor Enrique'], 5],
+  ['sel', '¿Por cuánto le ganó Argentina a Perú en la segunda ronda del Mundial 1978?', '6 a 0', ['4 a 0', '5 a 1', '3 a 0'], 5],
+  ['sel', '¿Qué argentino hizo el primer gol de Argentina en la final del Mundial 1930?', 'Carlos Peucelle', ['Luis Monti', 'Francisco Varallo', 'Manuel Ferreira'], 5],
+  ['sel', '¿Cuántos goles hizo Gabriel Batistuta en Mundiales?', '10', ['8', '9', '12'], 5],
+  ['sel', '¿En qué minuto hizo Mario Götze el gol de la final del Mundial 2014?', '113', ['108', '117', '120'], 5],
+  ['sel', '¿Quién hizo los dos goles de Argentina en la final de la Copa América 1993?', 'Gabriel Batistuta', ['Claudio Caniggia', 'Diego Simeone', 'Fernando Redondo'], 5],
+  ['sel', '¿Contra qué selección ganó Argentina la final olímpica de Pekín 2008?', 'Nigeria', ['Brasil', 'Paraguay', 'Camerún'], 5],
+  ['sel', '¿Contra qué selección ganó Argentina la final olímpica de Atenas 2004?', 'Paraguay', ['Italia', 'Nigeria', 'Brasil'], 5],
+  ['arg', '¿Qué club ganó el primer campeonato profesional del fútbol argentino, en 1931?', 'Boca Juniors', ['River Plate', 'San Lorenzo', 'Estudiantes de La Plata'], 5],
+  ['arg', '¿Quién era el DT de Estudiantes en las tres Libertadores seguidas de 1968 a 1970?', 'Osvaldo Zubeldía', ['Carlos Bilardo', 'Juan Carlos Lorenzo', 'Alejandro Sabella'], 5],
+  ['arg', '¿Cuántas Libertadores seguidas ganó Independiente entre 1972 y 1975?', '4', ['3', '2', '5'], 5],
+  ['arg', '¿Contra qué club ganó Boca la Copa Libertadores 2007?', 'Grêmio', ['Santos', 'Palmeiras', 'Cruzeiro'], 5],
+  ['arg', '¿Quién era el DT de River campeón de la Libertadores 1986?', 'Héctor Veira', ['Ramón Díaz', 'Alfredo Di Stéfano', 'Daniel Passarella'], 5],
+  ['arg', '¿Quién hizo los dos goles de River en la final de vuelta de la Libertadores 1996?', 'Hernán Crespo', ['Enzo Francescoli', 'Ariel Ortega', 'Marcelo Gallardo'], 5],
+  ['arg', '¿Contra qué club ganó Argentinos Juniors la Libertadores 1985?', 'América de Cali', ['Peñarol', 'Cerro Porteño', 'Fluminense'], 5],
+  ['arg', '¿Quién era el DT de Vélez campeón de la Libertadores 1994?', 'Carlos Bianchi', ['Marcelo Bielsa', 'Osvaldo Piazza', 'Miguel Ángel Russo'], 5],
+  ['arg', '¿Contra qué club ganó Lanús la Copa Sudamericana 2013?', 'Ponte Preta', ['Atlético Mineiro', 'São Paulo', 'Chapecoense'], 5],
+  ['arg', '¿Contra qué club ganó Independiente la Copa Sudamericana 2017?', 'Flamengo', ['Junior de Barranquilla', 'Atlético Nacional', 'Libertad'], 5],
+  ['est', '¿En qué año ganó Messi su primer Balón de Oro?', '2009', ['2008', '2010', '2011'], 5],
+  ['est', '¿Quién ganó el Balón de Oro 1995, el primero para un jugador no europeo?', 'George Weah', ['Ronaldo', 'Romário', 'Roberto Baggio'], 5],
+  ['est', '¿Cuántos goles hizo Pelé en Mundiales?', '12', ['10', '14', '9'], 5],
+  ['est', '¿Con qué número de camiseta debutó Messi en el primer equipo del Barcelona?', '30', ['19', '10', '24'], 5],
+  ['est', '¿Contra qué equipo debutó Maradona en Primera División, en 1976?', 'Talleres de Córdoba', ['Boca Juniors', 'Huracán', 'Rosario Central'], 5],
+  ['est', '¿En qué club terminó su carrera Gabriel Batistuta?', 'Al-Arabi de Qatar', ['Inter', 'Roma', 'Boca Juniors'], 5],
+  ['est', '¿Cuántos goles hizo Cristiano Ronaldo en Eurocopas (récord)?', '14', ['12', '11', '15'], 5],
+  ['est', '¿Quién fue el goleador del Mundial 2002?', 'Ronaldo', ['Rivaldo', 'Miroslav Klose', 'Christian Vieri'], 5],
+  ['est', '¿Quién hizo el gol más rápido de la historia de los Mundiales, a los 11 segundos?', 'Hakan Şükür', ['Clint Dempsey', 'Bryan Robson', 'Vaclav Masek'], 5],
+  ['est', '¿En qué club debutó como profesional Kylian Mbappé?', 'Mónaco', ['PSG', 'Lyon', 'Lille'], 5],
+  ['eur', '¿En qué ciudad se jugó la final de la Champions 2005 entre Milan y Liverpool?', 'Estambul', ['Atenas', 'Moscú', 'Roma'], 5],
+  ['eur', '¿Qué club neerlandés ganó la Copa de Europa en 1970?', 'Feyenoord', ['Ajax', 'PSV', 'AZ Alkmaar'], 5],
+  ['eur', '¿Cuántas Copas de Europa / Champions ganó el Real Madrid hasta 2024 inclusive?', '15', ['14', '13', '16'], 5],
+  ['eur', '¿Qué club ganó la primera Premier League, en 1992-93?', 'Manchester United', ['Blackburn Rovers', 'Arsenal', 'Aston Villa'], 5],
+  ['eur', '¿Quién era el DT del Leicester campeón de la Premier League 2015-16?', 'Claudio Ranieri', ['Nigel Pearson', 'Brendan Rodgers', 'Craig Shakespeare'], 5],
+  ['eur', '¿Qué club alemán ganó la Champions League 1997?', 'Borussia Dortmund', ['Bayern Múnich', 'Bayer Leverkusen', 'Schalke 04'], 5],
+  ['eur', '¿Qué club ganó la Copa de Europa 1991 por penales ante el Olympique de Marsella?', 'Estrella Roja', ['Steaua Bucarest', 'PSV', 'Benfica'], 5],
+  ['eur', '¿Qué selección ganó la Eurocopa 2004?', 'Grecia', ['Portugal', 'República Checa', 'Países Bajos'], 5],
+  ['eur', '¿Quién hizo los dos goles del Inter en la final de la Champions 2010?', 'Diego Milito', ['Samuel Eto\'o', 'Wesley Sneijder', 'Esteban Cambiasso'], 5],
+  ['eur', '¿Qué club ganó la Serie A 2022-23?', 'Napoli', ['Inter', 'Milan', 'Juventus'], 5],
+  ['reg', '¿Cuánto mide de ancho un arco reglamentario?', '7,32 metros', ['7 metros', '7,50 metros', '6,80 metros'], 5],
+  ['reg', '¿Cuál es el diámetro máximo de los postes y el travesaño del arco?', '12 cm', ['10 cm', '15 cm', '8 cm'], 5],
+  ['reg', '¿Cuál es el largo máximo de la cancha en partidos internacionales?', '110 metros', ['120 metros', '105 metros', '100 metros'], 5],
+  ['reg', '¿Cuál es el ancho mínimo de la cancha en partidos internacionales?', '64 metros', ['68 metros', '60 metros', '70 metros'], 5],
+  ['reg', '¿En qué Mundial se usaron por primera vez las tarjetas amarilla y roja?', '1970', ['1966', '1974', '1962'], 5],
+  ['reg', '¿Qué número de Regla del fútbol es el fuera de juego?', 'Regla 11', ['Regla 10', 'Regla 12', 'Regla 9'], 5],
+  ['reg', '¿Qué número de Regla del fútbol trata las faltas e incorrecciones?', 'Regla 12', ['Regla 11', 'Regla 13', 'Regla 14'], 5],
+  ['reg', '¿Cuál es la presión reglamentaria de la pelota?', 'Entre 0,6 y 1,1 atmósferas', ['Entre 1,5 y 2 atmósferas', 'Entre 0,2 y 0,5 atmósferas', 'Entre 2 y 3 atmósferas'], 5],
+  ['reg', '¿Qué radio tiene la medialuna del área, medido desde el punto penal?', '9,15 metros', ['11 metros', '7 metros', '5,5 metros'], 5],
 ];
 const CATS_TRIVIA = { todas: ['Todas mezcladas', '🎲'], sel: ['Selección y Mundiales', '🇦🇷'], arg: ['Fútbol argentino', '🏟️'],
                       est: ['Estrellas', '⭐'], eur: ['Europa', '🌍'], reg: ['Reglamento', '📏'] };
 const NIVELES_TRIVIA = {
-  facil: { nombre: 'Fácil', emoji: '🟢', segundos: 20, multi: 1, usa: [1], relleno: [2] },
-  medio: { nombre: 'Medio', emoji: '🟡', segundos: 15, multi: 1.5, usa: [2], relleno: [1, 3] },
-  dificil: { nombre: 'Difícil', emoji: '🔴', segundos: 10, multi: 2, usa: [3], relleno: [2] },
-  imposible: { nombre: 'Imposible', emoji: '💀', segundos: 8, multi: 3, usa: [4], relleno: [3] },
+  facil: { nombre: 'Fácil', emoji: '🟢', segundos: 20, multi: 1, usa: [1], relleno: [2], fuerza: 1, desc: 'Para arrancar' },
+  medio: { nombre: 'Medio', emoji: '🟡', segundos: 15, multi: 1.5, usa: [2], relleno: [1, 3], fuerza: 2, desc: 'Para el que mira fútbol' },
+  dificil: { nombre: 'Difícil', emoji: '🔴', segundos: 10, multi: 2, usa: [3], relleno: [2], fuerza: 3, desc: 'Para el que sabe' },
+  imposible: { nombre: 'Imposible', emoji: '💀', segundos: 8, multi: 3, usa: [4], relleno: [3], fuerza: 4, desc: 'Datos que casi nadie sabe' },
+  ultra: { nombre: 'Ultra imposible', emoji: '☠️', segundos: 6, multi: 5, usa: [5], relleno: [4], fuerza: 5, muerte: true,
+           desc: 'Solo expertos · un error y perdés' },
 };
 let trivia = null;
 function mezclar(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const ULTRA_PIDE = 6;  // aciertos en Imposible que hacen falta para destrabar Ultra imposible
+function ultraAbierto() { return leer('tiki_trivia_ultra', false) || leer('tiki_trivia_mejor_imposible', 0) >= ULTRA_PIDE; }
 function vistaTrivia() {
   clearInterval(trivia && trivia.reloj);
   const records = leer('tiki_trivia_records', {});
-  const nivel = leer('tiki_trivia_nivel', 'facil');
+  let nivel = leer('tiki_trivia_nivel', 'facil');
+  if (!NIVELES_TRIVIA[nivel] || (nivel === 'ultra' && !ultraAbierto())) nivel = 'facil';
   const nv = NIVELES_TRIVIA[nivel];
+  const mejor = Math.max(0, ...Object.values(records));
+  const jugadas = leer('tiki_trivia_jugadas', 0);
+  const abierto = ultraAbierto(), mejorImp = leer('tiki_trivia_mejor_imposible', 0);
+  const fuerza = (n) => `<span class="tv-fuerza">${[1,2,3,4,5].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span>`;
+  const tarjNivel = ([k, n]) => {
+    const bloqueado = k === 'ultra' && !abierto;
+    return `<button class="tv-nivel ${k === 'ultra' ? 'ultra' : ''} ${k === nivel ? 'on' : ''} ${bloqueado ? 'cerrado' : ''}" data-nivel="${k}">
+      <span class="tv-emo">${bloqueado ? '🔒' : n.emoji}</span>
+      <span class="tv-txt"><b>${n.nombre}</b><small>${bloqueado ? `Se destraba con ${ULTRA_PIDE} de 10 en Imposible (tu mejor: ${mejorImp})` : n.desc}</small></span>
+      <span class="tv-dato">${fuerza(n.fuerza)}<small>${n.segundos} seg${n.multi > 1 ? ' · x' + n.multi : ''}</small></span></button>`;
+  };
   $('vista').innerHTML = volver('Trivia') + `<main>
-    <section class="tarjeta pad" style="text-align:center">
-      <div style="font-size:40px">🧠⚽</div>
-      <h2 style="margin:6px 0 4px;font-size:20px">Trivia Tiki Data</h2>
-      <p class="nota-pie" style="margin:0">10 preguntas · más rápido, más puntos</p></section>
-    <section class="tarjeta pad"><b style="font-size:14px">Elegí el nivel</b>
-      <div class="niveles-trivia">${Object.entries(NIVELES_TRIVIA).map(([k, n]) => `<button class="nivel-trivia ${k === nivel ? 'on' : ''}" data-nivel="${k}">${n.emoji} ${n.nombre}<small>${n.segundos} seg${n.multi > 1 ? ' · x' + n.multi + ' pts' : ''}</small></button>`).join('')}</div></section>
-    <div class="cats-trivia">${Object.entries(CATS_TRIVIA).map(([k, [n, e]]) => `<button class="tarjeta cat-trivia" data-cat="${k}">
-      <span style="font-size:26px">${e}</span><b>${n}</b><small>${records[k + '_' + nivel] ? 'Récord ' + nv.nombre.toLowerCase() + ': ' + records[k + '_' + nivel] + ' pts' : 'Sin récord en ' + nv.nombre.toLowerCase()}</small></button>`).join('')}</div></main>`;
-  document.querySelectorAll('[data-nivel]').forEach(b => b.onclick = () => { guardar('tiki_trivia_nivel', b.dataset.nivel); vistaTrivia(); });
+    <section class="tv-hero ${nivel === 'ultra' ? 'ultra' : ''}">
+      <div class="tv-hero-top"><span>🧠⚽</span><small>TRIVIA TIKI DATA</small></div>
+      <h2>¿Cuánto sabés<br>de fútbol?</h2>
+      <p>10 preguntas · cuanto más rápido respondés, más puntos sumás</p>
+      <div class="tv-stats"><div><b>${mejor}</b><small>Mejor puntaje</small></div><div><b>${jugadas}</b><small>Partidas</small></div><div><b>${nv.emoji}</b><small>${nv.nombre}</small></div></div>
+    </section>
+    <div class="tv-titulo">Elegí el nivel</div>
+    <div class="tv-niveles">${Object.entries(NIVELES_TRIVIA).map(tarjNivel).join('')}</div>
+    ${nivel === 'ultra' ? '<div class="tv-aviso">☠️ <b>Muerte súbita:</b> 6 segundos por pregunta y al primer error se termina la partida.</div>' : ''}
+    <div class="tv-titulo">Elegí la categoría</div>
+    <div class="tv-cats">${Object.entries(CATS_TRIVIA).map(([k, [n, e]]) => `<button class="tv-cat" data-cat="${k}">
+      <span class="tv-cat-emo">${e}</span><b>${n}</b><small>${records[k + '_' + nivel] ? '🏆 ' + records[k + '_' + nivel] + ' pts' : 'Sin récord'}</small></button>`).join('')}</div></main>`;
+  document.querySelectorAll('[data-nivel]').forEach(b => b.onclick = () => {
+    if (b.classList.contains('cerrado')) { b.classList.add('tv-sacude'); setTimeout(() => b.classList.remove('tv-sacude'), 500); return; }
+    guardar('tiki_trivia_nivel', b.dataset.nivel); vistaTrivia();
+  });
   document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => empezarTrivia(b.dataset.cat, nivel));
 }
 function empezarTrivia(cat, nivel) {
@@ -4585,14 +4718,15 @@ function empezarTrivia(cat, nivel) {
   // orden: del nivel sin repetir, del nivel de al lado sin repetir, y recién después las repetidas
   const elegidas = delNivel.filter(nueva).concat(deAlLado.filter(nueva), delNivel.filter(p => !nueva(p)), deAlLado.filter(p => !nueva(p))).slice(0, 10);
   guardar('tiki_trivia_vistas', vistas.filter(v => !elegidas.some(p => p[1] === v)).concat(elegidas.map(p => p[1])).slice(-200));
-  trivia = { cat, nivel, nv, preguntas: mezclar(elegidas), i: 0, puntos: 0, aciertos: 0, racha: 0, reloj: null };
+  guardar('tiki_trivia_jugadas', leer('tiki_trivia_jugadas', 0) + 1);
+  trivia = { cat, nivel, nv, preguntas: mezclar(elegidas), i: 0, puntos: 0, aciertos: 0, racha: 0, reloj: null, muerto: false };
   mostrarPregunta();
 }
 function mostrarPregunta() {
   const t = trivia, p = t.preguntas[t.i];
   const opciones = mezclar([p[2]].concat(p[3]));
   const total = t.nv.segundos; let quedan = total;
-  $('vista').innerHTML = volver('Trivia', '#/trivia') + `<main>
+  $('vista').innerHTML = volver('Trivia', '#/trivia') + `<main class="${t.nivel === 'ultra' ? 'tv-modo-ultra' : ''}">
     <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:700;color:var(--suave)">
       <span>${t.nv.emoji} ${t.nv.nombre} · Pregunta ${t.i + 1} de ${t.preguntas.length}</span><span>${t.racha >= 2 ? '🔥 Racha ' + t.racha + ' · ' : ''}${t.puntos} pts</span></div>
     <div class="barra-tiempo"><div id="tiempo"></div></div>
@@ -4608,9 +4742,9 @@ function mostrarPregunta() {
       if (b.dataset.o === p[2]) b.classList.add('bien');
       else if (b.dataset.o === elegida) b.classList.add('mal');
     });
-    if (bien) { t.racha++; t.aciertos++; t.puntos += Math.round((100 + quedan * 10 + (t.racha >= 3 ? 50 : 0)) * t.nv.multi); } else t.racha = 0;
-    $('segundos').innerHTML = bien ? '¡Bien! ✅' : (elegida ? 'Era: ' + esc(p[2]) : '⏰ Se terminó el tiempo');
-    setTimeout(() => { if (trivia !== t || !location.hash.startsWith('#/trivia')) return; t.i++; if (t.i < t.preguntas.length) mostrarPregunta(); else finTrivia(); }, 1600);
+    if (bien) { t.racha++; t.aciertos++; t.puntos += Math.round((100 + quedan * 10 + (t.racha >= 3 ? 50 : 0)) * t.nv.multi); } else { t.racha = 0; if (t.nv.muerte) t.muerto = true; }
+    $('segundos').innerHTML = bien ? '¡Bien! ✅' : (elegida ? 'Era: ' + esc(p[2]) : '⏰ Se terminó el tiempo') + (t.muerto ? '<br>☠️ Muerte súbita' : '');
+    setTimeout(() => { if (trivia !== t || !location.hash.startsWith('#/trivia')) return; t.i++; if (t.i < t.preguntas.length && !t.muerto) mostrarPregunta(); else finTrivia(); }, t.muerto ? 2200 : 1600);
   };
   document.querySelectorAll('.opcion-trivia').forEach(b => b.onclick = () => responder(b.dataset.o));
   t.reloj = setInterval(() => {
@@ -4624,7 +4758,13 @@ function finTrivia() {
   const clave = t.cat + '_' + t.nivel;
   const nuevo = t.puntos > (records[clave] || 0);
   if (nuevo) { records[clave] = t.puntos; guardar('tiki_trivia_records', records); }
-  const frase = t.aciertos === 10 ? '¡Perfecto! Sos un crack 🏆' : t.aciertos >= 7 ? '¡Muy bien! ⭐' : t.aciertos >= 4 ? 'Nada mal 💪' : 'A seguir practicando ⚽';
+  let destrabo = false;
+  if (t.nivel === 'imposible' && t.aciertos > leer('tiki_trivia_mejor_imposible', 0)) {
+    destrabo = !ultraAbierto() && t.aciertos >= ULTRA_PIDE;
+    guardar('tiki_trivia_mejor_imposible', t.aciertos);
+    if (t.aciertos >= ULTRA_PIDE) guardar('tiki_trivia_ultra', true);
+  }
+  const frase = t.muerto ? `☠️ Caíste en la pregunta ${t.i}` : t.nivel === 'ultra' && t.aciertos === 10 ? '¡LEYENDA! Superaste el Ultra imposible 👑' : t.aciertos === 10 ? '¡Perfecto! Sos un crack 🏆' : t.aciertos >= 7 ? '¡Muy bien! ⭐' : t.aciertos >= 4 ? 'Nada mal 💪' : 'A seguir practicando ⚽';
   const texto = `Hice ${t.puntos} puntos (${t.aciertos}/10) en la Trivia de Tiki Data — ${CATS_TRIVIA[t.cat][0]}, nivel ${t.nv.nombre}. ¿Me superás? ${location.origin}/#/trivia`;
   $('vista').innerHTML = volver('Trivia', '#/trivia') + `<main>
     <section class="tarjeta pad" style="text-align:center">
@@ -4632,6 +4772,7 @@ function finTrivia() {
       <h2 style="margin:6px 0;font-size:22px">${frase}</h2>
       <div style="font-family:Montserrat;font-size:40px;font-weight:900;color:var(--azul)">${t.puntos} pts</div>
       <p style="margin:4px 0 0;color:var(--suave)">${t.nv.emoji} Nivel ${t.nv.nombre} · ${t.aciertos} de 10 correctas${nuevo ? ' · <b style="color:var(--verde)">¡Nuevo récord!</b>' : ''}</p></section>
+    ${destrabo ? '<section class="tv-aviso" style="text-align:center">🔓 <b>¡Destrabaste el nivel Ultra imposible!</b><br>Solo para expertos: 6 segundos y muerte súbita.</section>' : ''}
     <button class="boton" id="otraVez">Jugar otra vez</button>
     <a class="boton" style="background:#25D366;color:#fff" href="https://wa.me/?text=${encodeURIComponent(texto)}" target="_blank" rel="noopener">Desafiar a un amigo por WhatsApp</a>
     <a class="boton sec" href="#/trivia">Elegir otra categoría</a></main>`;
@@ -4729,7 +4870,7 @@ async function vistaPartido(id, pestana, deNuevo) {
   const jugado = p.gl !== null && p.gl !== undefined;
   const d = new Date(p.fecha + 'T12:00:00');
   const fechaTxt = `${DIAS_L[d.getDay()]} ${d.getDate()} de ${MESES_L[d.getMonth()]} · ${p.hora}`;
-  const estado = p.vivo ? `${estadoTexto(p)} · En vivo` : p.terminado ? 'Final' : fechaTxt;
+  const estado = p.vivo ? `${estadoTexto(p)} · En vivo` : p.terminado ? (huboAlargue(p) ? 'Final · con alargue' : 'Final') : fechaTxt;
   const esHL = p.fuente === 'hl';
   p.colores = p.colores || { local: { c1: '#2F6BDB', c2: '#fff' }, visitante: { c1: '#E5E7EB', c2: '#111' } };
   const EV = eventosPorJugador(p);
@@ -4995,8 +5136,11 @@ function describirEvento(e) {
 function panelMinuto(p) {
   const lista = (p.eventos || []).slice().sort((a, b) => minNum(a.minuto) - minNum(b.minuto));
   const cL = p.colores.local.c1, cV = p.colores.visitante.c1;
-  let gl = 0, gv = 0, segundo = false;
+  let gl = 0, gv = 0, segundo = false, alargue = false;
+  const conAlargue = huboAlargue(p);
   const filas = lista.map(e => {
+    let sepA = '';
+    if (conAlargue && !alargue && /^(9[1-9]|1[01]\d|120)$/.test(String(e.minuto).trim())) { alargue = true; sepA = `<div class="mm2-sep alargue"><span>⏱️ Alargue · ${gl}-${gv} en los 90'</span></div>`; }
     const d = describirEvento(e), loc = String(e.equipo) === String(p.local.id);
     let marcador = '';
     if (d.gol) { const aFavorLocal = /own goal/i.test(e.tipo) ? !loc : loc; aFavorLocal ? gl++ : gv++; marcador = `<span class="mm2-res">${gl}-${gv}</span>`; }
@@ -5007,6 +5151,7 @@ function panelMinuto(p) {
       <span class="mm2-txt"><small>${esc(d.tit)}${marcador}</small>${cuerpo}</span></div>`;
     let sep = '';
     if (!segundo && minNum(e.minuto) > 45.99 && !/^45/.test(String(e.minuto))) { segundo = true; sep = '<div class="mm2-sep"><span>Segundo tiempo</span></div>'; }
+    sep += sepA;
     return sep + `<div class="mm2-fila">${loc ? tarjeta : '<span></span>'}<span class="mm2-min">${esc(e.minuto)}'</span>${loc ? '<span></span>' : tarjeta}</div>`;
   }).join('');
   return `<section class="tarjeta mm2">
@@ -5168,10 +5313,13 @@ function cuadroPlayoffs(partidos, cod) {
   rondas.forEach((r, i) => r.forEach(ll => {
     ll.goles = ll.eqs.map(e => e ? ll.partidos.reduce((s, p) => s + (p.gl == null ? 0 : k(p.local) === k(e) ? p.gl : p.gv), 0) : null);
     ll.jugado = ll.partidos.some(p => p.terminado || p.vivo);
+    const ult = ll.partidos[ll.partidos.length - 1];
+    ll.pen = ult && ult.penales ? ll.eqs.map(e => e ? (k(ult.local) === k(e) ? ult.penales[0] : ult.penales[1]) : null) : null;
     const sig = rondas[i + 1] || [];
     const paso = ll.eqs.find(e => e && sig.some(x => x.eqs.some(y => y && k(y) === k(e))));
     const fin = ll.partidos.length && ll.partidos.every(p => p.terminado);
-    ll.ganador = paso ? k(paso) : (fin && ll.goles[0] !== ll.goles[1] ? k(ll.eqs[ll.goles[0] > ll.goles[1] ? 0 : 1]) : null);
+    ll.ganador = paso ? k(paso) : (fin && ll.goles[0] !== ll.goles[1] ? k(ll.eqs[ll.goles[0] > ll.goles[1] ? 0 : 1])
+      : fin && ll.pen && ll.pen[0] !== ll.pen[1] ? k(ll.eqs[ll.pen[0] > ll.pen[1] ? 0 : 1]) : null);
   }));
   // ordenar cada ronda según la siguiente, así las llaves quedan conectadas
   for (let i = rondas.length - 2; i >= 0; i--) {
@@ -5186,7 +5334,7 @@ function cuadroPlayoffs(partidos, cod) {
     const fila = (n) => {
       const e = ll.eqs[n];
       const gano = ll.ganador && e && k(e) === ll.ganador, perdio = ll.ganador && e && k(e) !== ll.ganador;
-      return `<span class="po-eq ${gano ? 'gana' : ''} ${perdio ? 'pierde' : ''}">${e ? escudo({ ...e, id: null }, 'esc mini') : '<span class="po-nd">?</span>'}<b>${ll.jugado && e ? ll.goles[n] : ''}</b></span>`;
+      return `<span class="po-eq ${gano ? 'gana' : ''} ${perdio ? 'pierde' : ''}">${e ? escudo({ ...e, id: null }, 'esc mini') : '<span class="po-nd">?</span>'}<b>${ll.jugado && e ? ll.goles[n] + (ll.pen ? `<span class="po-pen">(${ll.pen[n]})</span>` : '') : ''}</b></span>`;
     };
     const p0 = ll.partidos[ll.partidos.length - 1];
     const tag = p0 ? `a href="#/partido/${p0.id}"` : 'div';
