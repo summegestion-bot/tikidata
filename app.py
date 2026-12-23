@@ -990,12 +990,30 @@ def hl(ruta, params=None, ttl=3600):
     clave = "hl" + ruta + json.dumps(params or {}, sort_keys=True)
     ahora = time.time()
     viejo = _memoria.get(clave)
+    if _queda_poco_cupo():
+        ttl = ttl * 3  # queda menos del 8 % de los pedidos del día: se reusa más lo guardado
     if viejo and ahora - viejo[0] < ttl:
         return viejo[1]
     if viejo and ahora - viejo[0] < max(ttl * 4, 300) and HL_KEY:
         _por_detras(clave, lambda: _hl_pedir(ruta, params, clave))
         return viejo[1]
     return _hl_pedir(ruta, params, clave)
+
+
+def _queda_poco_cupo():
+    r, lim = _hl.get("restantes"), _hl.get("limite") or HL_LIMITE
+    return r is not None and lim and r < lim * 0.08
+
+
+def estado_pausa():
+    """Si los datos en vivo están frenados (sin cupo o con la clave mal), para avisar en la portada."""
+    if not HL_KEY:
+        return ""
+    if _hl.get("restantes") is not None and _hl["restantes"] <= 1:
+        return "cupo"
+    if str(_hl.get("error", "")).startswith(("401", "403")):
+        return "clave"
+    return ""
 
 
 def _hl_pedir(ruta, params, clave):
@@ -1012,7 +1030,7 @@ def _hl_pedir(ruta, params, clave):
         if sin_cupo or pausa > 3:
             if viejo:
                 return viejo[1]
-            raise RuntimeError("Se terminaron los pedidos de hoy. Mañana se actualiza solo." if sin_cupo else "Highlightly pidió esperar unos segundos.")
+            raise RuntimeError("Los datos en vivo están en pausa un rato. Probá de nuevo en unos minutos." if sin_cupo else "Highlightly pidió esperar unos segundos.")
         _hl["ultimo_intento"] = ahora
     if pausa > 0:
         time.sleep(pausa)
@@ -3987,6 +4005,25 @@ select { width:100%; min-height:44px; border-radius:10px; border:1px solid var(-
   .cortina aside { scrollbar-width:none; -ms-overflow-style:none; }  /* sin la barrita: se mueve con la ruedita o el teclado */
   .cortina aside::-webkit-scrollbar { display:none; }
 }
+
+.aviso-pausa{display:flex;gap:10px;align-items:center;background:#2A2208;border:1px solid #6B5512;color:#F6E3A1;border-radius:14px;padding:12px 14px;font-size:14px;margin-bottom:12px}
+.prode{margin-top:12px}
+.prode-fila{display:flex;align-items:center;justify-content:center;gap:14px;margin:14px 0 10px}
+.prode-eq{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.prode-eq small{color:var(--suave);font-size:13px;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prode-num{display:flex;align-items:center;gap:10px}
+.prode-num b{font-size:40px;font-weight:900;min-width:44px;text-align:center}
+.prode-num button{width:40px;height:40px;border-radius:50%;border:1px solid var(--borde);background:#12203A;color:var(--texto);font-size:22px;font-weight:800;cursor:pointer}
+.prode-g{font-size:30px;font-weight:900;color:var(--suave)}
+.prode-btn{width:100%;padding:13px;border:0;border-radius:12px;background:var(--azulreal);color:#fff;font-weight:800;font-size:15px;cursor:pointer}
+.prode-btn.sec{background:#12203A;border:1px solid var(--borde)}
+.compartir-fila{margin:12px 0 0}
+.prode-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--linea)}
+.prode-item:first-child{border-top:0}
+.prode-item small{display:block;color:var(--suave);font-size:12px}
+.prode-item span{display:block;color:#C7D2E0;font-size:13px;margin-top:2px}
+.prode-pts{font-style:normal;font-weight:900;font-size:18px;min-width:44px;text-align:center;border-radius:10px;padding:6px 0;background:#12203A}
+.prode-pts.p3{background:#1E5A2E;color:#7CF29A}.prode-pts.p1{background:#163B6B;color:#9CC4FF}.prode-pts.p0{color:#8E9AAE}
 </style>
 </head>
 <body>
@@ -4275,6 +4312,7 @@ function armarMenu() {
     <a class="item" href="#/favoritos"><span style="width:20px;text-align:center">🔔</span>Avisos de gol en vivo</a>
     <a class="item" href="#/envivo"><span style="width:20px;display:flex;justify-content:center"><span class="punto" style="background:#FF3B3B;width:10px;height:10px"></span></span>En vivo gratis</a>
     <a class="item" href="#/trivia"><span style="width:20px;text-align:center">🧠</span>Trivia de fútbol</a>
+    <a class="item" href="#/prode"><span style="width:20px;text-align:center">🎯</span>Mi prode</a>
     <a class="item" href="https://www.instagram.com/tikidata.app/" target="_blank" rel="noopener"><span style="width:20px;display:flex;justify-content:center;color:#E1306C"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.3" cy="6.7" r="1.2" fill="currentColor"/></svg></span>Seguinos en Instagram</a>
     <button class="item" id="btnInstalar" style="border:0;background:var(--azulreal);width:100%;margin-top:6px" ${puedeInstalar() ? '' : 'hidden'}>${svg('M12 3v12M7 10l5 5 5-5M5 21h14',20)}Instalar la app en el celular</button></div>`;
   grupos.forEach(([n, cods]) => {
@@ -4363,8 +4401,8 @@ async function pintarHoy(fecha, deNuevo) {
     const tarjeta = (g) => `<section class="tarjeta">
         <a class="cab" href="#/liga/${g.liga}">${g.emblema ? `<img class="emb" src="${esc(g.emblema)}" alt="">` : ''}<div class="t"><b>${esc(g.nombre)}</b><small>${esc(g.region)}</small></div>${svg(ICON.sig,16)}</a>
         ${g.partidos.map(p => filaPartido(p)).join('')}${g.mas ? `<a class="ver-mas" href="#/liga/${g.liga}">Ver ${g.mas} partido${g.mas > 1 ? 's' : ''} más ›</a>` : ''}</section>`;
-    $('ligasHoy').innerHTML = grupos.length ? grupos.map(tarjeta).join('')
-      : `<div class="tarjeta aviso">No hay partidos de las ligas disponibles este día.<br><a class="link" href="#/calendario">Ver el calendario</a></div>`;
+    $('ligasHoy').innerHTML = (d.pausa ? avisoPausa() : '') + (grupos.length ? grupos.map(tarjeta).join('')
+      : `<div class="tarjeta aviso">No hay partidos de las ligas disponibles este día.<br><a class="link" href="#/calendario">Ver el calendario</a></div>`);
   } catch (e) { if (!deNuevo && $('ligasHoy')) $('ligasHoy').innerHTML = error(e); else if (deNuevo) timerHoy = setTimeout(() => { if (location.hash === hashAntes) pintarHoy(fecha, true); }, 20000); }
 }
 async function cargarProximosFavs(favs) {
@@ -4894,7 +4932,11 @@ async function vistaPartido(id, pestana, deNuevo) {
       <div class="lado"><span class="esc-rojas">${escudo(p.visitante)}${rojas(p.visitante.id)}</span>${esc(p.visitante.nombre)}</div>
     </section>
     ${pest.length > 1 ? `<div class="pestanas" role="tablist">${pest.map(([t], i) => `<button role="tab" data-p="${i}" class="${i === 0 ? 'on' : ''}">${t}</button>`).join('')}</div>` : ''}
+    ${cajaProde(p)}
+    <div class="compartir-fila"><button class="prode-btn sec" id="btnCompartir">📤 Compartir ${jugado ? 'resultado' : 'partido'}</button></div>
     <main id="panel"></main>`;
+  activarProde(p);
+  $('btnCompartir').onclick = () => compartirResultado(p);
   function panelResumen() {
     return `<div id="resumenYT"><div class="portada-video cargando-video"></div></div>
       <section class="tarjeta pad"><h2 style="margin:0 0 4px;font-size:15px">Información</h2>
@@ -5699,10 +5741,140 @@ function ruta() {
   if (v === 'favoritos') return vistaFavoritos();
   if (v === 'envivo') return vistaEnVivo(a);
   if (v === 'trivia') return vistaTrivia();
+  if (v === 'prode') return vistaProde();
   if (v === 'instalar') return vistaInstalar();
   if (v === 'club') return vistaClub(a);
   if (v === 'ficha') return vistaFicha(a);
   vistaInicio();
+}
+
+/* ---------- Aviso de pausa ---------- */
+function avisoPausa() {
+  return `<div class="aviso-pausa"><span style="font-size:20px">⏸️</span><span>Los resultados en vivo están en pausa un rato. Te mostramos lo último que teníamos guardado.</span></div>`;
+}
+/* ---------- Prode ---------- */
+const PRODE_K = 'tiki_prode';
+const prodeTodos = () => leer(PRODE_K, {});
+const inicioPartido = (p) => new Date(`${p.fecha}T${p.hora && /^\d\d:\d\d$/.test(p.hora) ? p.hora : '23:59'}:00-03:00`).getTime();
+function puntosProde(pr, gl, gv) {
+  if (gl === null || gl === undefined || gv === null || gv === undefined) return null;
+  if (pr.l === gl && pr.v === gv) return 3;
+  return Math.sign(pr.l - pr.v) === Math.sign(gl - gv) ? 1 : 0;
+}
+const numProde = (k, n, nombre) => `<div class="prode-eq"><small>${esc(nombre)}</small><div class="prode-num"><button data-pm="${k}" data-d="-1" aria-label="Menos">−</button><b id="prode_${k}">${n}</b><button data-pm="${k}" data-d="1" aria-label="Más">+</button></div></div>`;
+function cajaProde(p) {
+  if (p.estado === 'POSTPONED' || p.estado === 'CANCELLED') return '';
+  const todos = prodeTodos(), pr = todos[p.id];
+  const empezo = p.vivo || p.terminado || Date.now() >= inicioPartido(p);
+  if (!empezo) {
+    return `<section class="tarjeta pad prode" id="prodeCaja"><div style="display:flex;justify-content:space-between;align-items:center"><b>🎯 Tu pronóstico</b><a class="link" href="#/prode">Mi prode ›</a></div>
+      <div class="prode-fila">${numProde('l', pr ? pr.l : 0, p.local.nombre)}<span class="prode-g">-</span>${numProde('v', pr ? pr.v : 0, p.visitante.nombre)}</div>
+      <button class="prode-btn" id="prodeGuardar">${pr ? 'Cambiar mi pronóstico' : 'Guardar mi pronóstico'}</button>
+      <small style="color:var(--suave);display:block;margin-top:8px;line-height:1.4">Resultado exacto: 3 puntos · Acertar quién gana o el empate: 1 punto. Se cierra cuando empieza el partido.</small></section>`;
+  }
+  if (!pr) return '';
+  if (p.terminado && !pr.r && p.gl !== null && p.gl !== undefined) { pr.r = [p.gl, p.gv]; todos[p.id] = pr; guardar(PRODE_K, todos); }
+  const pts = p.terminado ? puntosProde(pr, p.gl, p.gv) : null;
+  const txt = pts === null ? 'Se define cuando termine el partido.' : pts === 3 ? '¡Pleno! Sumaste 3 puntos 🔥' : pts === 1 ? 'Acertaste quién ganaba: 1 punto ✅' : 'Esta vez no: 0 puntos';
+  return `<section class="tarjeta pad prode"><div style="display:flex;justify-content:space-between;align-items:center"><b>🎯 Tu pronóstico: ${pr.l} - ${pr.v}</b><a class="link" href="#/prode">Mi prode ›</a></div>
+    <div style="margin-top:6px;color:var(--suave)">${txt}</div></section>`;
+}
+function activarProde(p) {
+  const caja = $('prodeCaja'); if (!caja) return;
+  caja.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { const el = $('prode_' + b.dataset.pm); el.textContent = Math.max(0, Math.min(15, +el.textContent + +b.dataset.d)); });
+  $('prodeGuardar').onclick = () => {
+    if (Date.now() >= inicioPartido(p)) { $('prodeGuardar').textContent = 'El partido ya empezó: no se puede cambiar'; return; }
+    const todos = prodeTodos();
+    todos[p.id] = { l: +$('prode_l').textContent, v: +$('prode_v').textContent, local: p.local.nombre, visitante: p.visitante.nombre,
+                    liga: p.ligaNombre, fecha: p.fecha, hora: p.hora, t: Date.now() };
+    guardar(PRODE_K, todos);
+    $('prodeGuardar').textContent = '¡Guardado! ✅';
+    setTimeout(() => { if ($('prodeGuardar')) $('prodeGuardar').textContent = 'Cambiar mi pronóstico'; }, 1800);
+  };
+}
+async function vistaProde() {
+  const todos = prodeTodos(), ids = Object.keys(todos);
+  $('vista').innerHTML = volver('Mi prode') + '<main id="prodeMain"><div class="cargando">Cargando tus pronósticos…</div></main>';
+  // resultados que faltan: se buscan en los partidos de esos días (el servidor ya los tiene guardados)
+  const faltan = ids.filter(id => !todos[id].r && Date.now() > inicioPartido(todos[id]) + 110 * 60000);
+  const fechas = [...new Set(faltan.map(id => todos[id].fecha))].slice(0, 8);
+  await Promise.all(fechas.map(f => pedir('/api/hoy?fecha=' + f).then(d => (d.grupos || []).forEach(g => g.partidos.forEach(x => {
+    const pr = todos[x.id]; if (pr && !pr.r && x.terminado && x.gl !== null && x.gl !== undefined) pr.r = [x.gl, x.gv]; }))).catch(() => {})));
+  guardar(PRODE_K, todos);
+  if (!location.hash.startsWith('#/prode')) return;
+  const lista = ids.map(id => Object.assign({ id }, todos[id])).sort((a, b) => inicioPartido(b) - inicioPartido(a));
+  let pts = 0, plenos = 0, aciertos = 0, jugados = 0;
+  lista.forEach(x => { if (x.r) { const s = puntosProde(x, x.r[0], x.r[1]); jugados++; pts += s; if (s === 3) plenos++; if (s >= 1) aciertos++; } });
+  const fila = (x) => { const s = x.r ? puntosProde(x, x.r[0], x.r[1]) : null;
+    return `<a class="prode-item" href="#/partido/${esc(x.id)}"><div style="flex:1;min-width:0"><small>${esc(x.liga || '')} · ${x.fecha.slice(8)}/${x.fecha.slice(5, 7)} ${esc(x.hora || '')}</small>
+      <b>${esc(x.local)} vs ${esc(x.visitante)}</b><span>Tu pronóstico: <b>${x.l} - ${x.v}</b>${x.r ? ` · Salió ${x.r[0]} - ${x.r[1]}` : ''}</span></div>
+      <em class="prode-pts p${s === null ? 'x' : s}">${s === null ? '⏳' : '+' + s}</em></a>`; };
+  $('prodeMain').innerHTML = `<section class="tarjeta pad" style="text-align:center"><div style="font-size:12px;color:var(--suave);letter-spacing:3px;font-weight:800">MIS PUNTOS</div>
+      <div style="font-size:60px;font-weight:900;color:var(--azul);line-height:1.1">${pts}</div>
+      <div style="display:flex;justify-content:center;gap:16px;flex-wrap:wrap;color:var(--suave);font-size:14px"><span>🎯 ${plenos} pleno${plenos === 1 ? '' : 's'}</span><span>✅ ${aciertos} acierto${aciertos === 1 ? '' : 's'}</span><span>⚽ ${jugados} jugado${jugados === 1 ? '' : 's'}</span></div>
+      ${lista.length ? '<button class="prode-btn" id="prodeDesafio" style="margin-top:14px">Desafiar a un amigo 📲</button>' : ''}</section>
+    ${lista.length ? `<section class="tarjeta" style="margin-top:12px">${lista.map(fila).join('')}</section>`
+      : `<div class="tarjeta aviso" style="margin-top:12px">Todavía no hiciste pronósticos.<br>Entrá a cualquier partido que no haya empezado y poné tu resultado.<br><a class="link" href="#/">Ver los partidos de hoy</a></div>`}
+    <section class="tarjeta pad" style="margin-top:12px;font-size:13px;color:var(--suave);line-height:1.5"><b style="color:var(--texto)">Cómo se juega</b><br>Resultado exacto: 3 puntos. Acertar quién gana o el empate: 1 punto. Cada pronóstico se cierra cuando empieza el partido. Tus pronósticos quedan guardados en este celular.</section>`;
+  const b = $('prodeDesafio');
+  if (b) b.onclick = () => { const t = `🎯 Mi prode en Tiki Data: ${pts} puntos (${plenos} plenos en ${jugados} partidos). ¿Me ganás? Hacé el tuyo en ${location.origin}`;
+    if (navigator.share) navigator.share({ text: t }).catch(() => {}); else window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank'); };
+}
+/* ---------- Compartir resultado como imagen ---------- */
+function cargarImg(src, cors) {
+  return new Promise(r => { if (!src) return r(null); const i = new Image(); if (cors) i.crossOrigin = 'anonymous'; i.onload = () => r(i); i.onerror = () => r(null); i.src = src; setTimeout(() => r(null), 4000); });
+}
+function textoAjustado(x, t, maxAncho, tam, peso) {
+  let f = tam; do { x.font = `${peso} ${f}px Montserrat, Inter, Arial, sans-serif`; f -= 2; } while (x.measureText(t).width > maxAncho && f > 18); return t;
+}
+async function compartirResultado(p) {
+  const b = $('btnCompartir'); const txtAntes = b.textContent; b.textContent = 'Armando la imagen…';
+  try {
+    const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0D2A5C'); g.addColorStop(.5, '#081428'); g.addColorStop(1, '#05070D');
+    x.fillStyle = g; x.fillRect(0, 0, W, H);
+    x.strokeStyle = 'rgba(255,255,255,.05)'; x.lineWidth = 4; x.beginPath(); x.arc(W / 2, 640, 300, 0, Math.PI * 2); x.stroke();
+    x.beginPath(); x.moveTo(0, 640); x.lineTo(W, 640); x.stroke();
+    const col = p.colores || {};
+    [[0, (col.local || {}).c1 || '#2F6BDB'], [W, (col.visitante || {}).c1 || '#E5E7EB']].forEach(([cx, cc]) => {
+      const rg = x.createRadialGradient(cx, 560, 20, cx, 560, 560); rg.addColorStop(0, cc + '66'); rg.addColorStop(1, 'transparent'); x.fillStyle = rg; x.fillRect(0, 0, W, H); });
+    const logo = await cargarImg('/logo.png');
+    x.textAlign = 'left'; x.font = '900 56px Montserrat, Inter, Arial, sans-serif';
+    const anchoMarca = x.measureText('TIKI DATA').width + (logo ? 100 : 0), x0 = (W - anchoMarca) / 2;
+    if (logo) x.drawImage(logo, x0, 82, 82, 82);
+    x.fillStyle = '#fff'; x.fillText('TIKI', x0 + (logo ? 100 : 0), 145); x.fillStyle = '#4F8FF7'; x.fillText('DATA', x0 + (logo ? 100 : 0) + x.measureText('TIKI ').width, 145);
+    x.textAlign = 'center'; x.fillStyle = '#C9D8F5'; textoAjustado(x, (p.ligaNombre || '').toUpperCase(), 900, 34, 800);
+    x.fillText((p.ligaNombre || '').toUpperCase() + (p.jornada ? ' · FECHA ' + p.jornada : ''), W / 2, 240);
+    const lados = [[p.local, 270, (col.local || {})], [p.visitante, 810, (col.visitante || {})]];
+    for (const [t, cx, cc] of lados) {
+      const src = t.escudo || (ESC_CACHE[t.nombre] || '');
+      const im = await cargarImg(src, true);
+      x.save(); x.beginPath(); x.arc(cx, 470, 135, 0, Math.PI * 2); x.fillStyle = 'rgba(255,255,255,.07)'; x.fill();
+      x.lineWidth = 6; x.strokeStyle = cc.c1 || '#4F8FF7'; x.stroke(); x.restore();
+      if (im) { const k = Math.min(190 / im.width, 190 / im.height); x.drawImage(im, cx - im.width * k / 2, 470 - im.height * k / 2, im.width * k, im.height * k); }
+      else { x.fillStyle = '#fff'; x.font = '900 80px Montserrat, Inter, Arial, sans-serif'; x.fillText(((t.sigla || t.nombre || '?').slice(0, 3)).toUpperCase(), cx, 500); }
+      x.fillStyle = '#fff'; textoAjustado(x, t.nombre, 420, 50, 900); x.fillText(t.nombre, cx, 680);
+    }
+    const jugado = p.gl !== null && p.gl !== undefined;
+    x.fillStyle = '#fff'; x.font = '900 230px Montserrat, Inter, Arial, sans-serif';
+    x.fillText(jugado ? `${p.gl} - ${p.gv}` : 'VS', W / 2, 950);
+    let linea = p.vivo ? ('EN VIVO · ' + estadoTexto(p)) : p.terminado ? (p.penales ? `FINAL · PENALES ${p.penales[0]}-${p.penales[1]}` : huboAlargue(p) ? 'FINAL · CON ALARGUE' : 'FINAL') : (() => { const d = new Date(p.fecha + 'T12:00:00'); return `${DIAS_L[d.getDay()]} ${d.getDate()} de ${MESES_L[d.getMonth()]} · ${p.hora} hs`.toUpperCase(); })();
+    x.font = '800 40px Montserrat, Inter, Arial, sans-serif'; const anchoL = x.measureText(linea).width + 70;
+    x.fillStyle = p.vivo ? '#E5484D' : '#E8B33A'; x.beginPath(); x.roundRect ? x.roundRect(W / 2 - anchoL / 2, 1000, anchoL, 70, 35) : x.rect(W / 2 - anchoL / 2, 1000, anchoL, 70); x.fill();
+    x.fillStyle = p.vivo ? '#fff' : '#1A1205'; x.fillText(linea, W / 2, 1049);
+    const golesDe = (id) => (p.goles || []).filter(q => String(q.equipo) === String(id)).slice(0, 4).map(q => `${q.minuto}' ${q.jugador || 'Gol'}`);
+    x.font = '600 30px Inter, Arial, sans-serif'; x.fillStyle = '#C9D2E0';
+    golesDe(p.local.id).forEach((t, i) => x.fillText('⚽ ' + t, 270, 1140 + i * 42));
+    golesDe(p.visitante.id).forEach((t, i) => x.fillText('⚽ ' + t, 810, 1140 + i * 42));
+    x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(0, H - 92, W, 92);
+    x.fillStyle = '#EEF2F7'; x.font = '800 32px Inter, Arial, sans-serif'; x.fillText(location.host + '  ·  @tikidata.app', W / 2, H - 34);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    const archivo = new File([blob], 'tikidata_resultado.png', { type: 'image/png' });
+    const texto = jugado ? `${p.local.nombre} ${p.gl}-${p.gv} ${p.visitante.nombre} · Seguilo en ${location.origin}` : `${p.local.nombre} vs ${p.visitante.nombre} · Seguilo en ${location.origin}`;
+    if (navigator.canShare && navigator.canShare({ files: [archivo] })) await navigator.share({ files: [archivo], text: texto }).catch(() => {});
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'tikidata_resultado.png'; document.body.appendChild(a); a.click(); a.remove(); }
+  } catch (e) { console.log(e); }
+  b.textContent = txtAntes;
 }
 /* ---------- Avisos de gol en vivo ---------- */
 // Modo guardado: 'off' | 'favs' (mis favoritos) | 'lpf' (toda la Liga Profesional) | 'todo' (favoritos + Liga Profesional)
@@ -6022,7 +6194,7 @@ class Manejador(BaseHTTPRequestHandler):
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", fecha):
                 self.responder(400, "application/json", json.dumps({"error": "Fecha inválida"}))
                 return
-            self.json(lambda: hoy_rapido(fecha))
+            self.json(lambda: dict(hoy_rapido(fecha), pausa=estado_pausa()))
         elif url.path == "/api/calendario_mes" and re.fullmatch(r"\d{4}", q.get("anio", "")) and re.fullmatch(r"\d{1,2}", q.get("mes", "")):
             self.json(lambda: datos_calendario_mes(int(q["anio"]), int(q["mes"])))
         elif url.path == "/api/calendario":
